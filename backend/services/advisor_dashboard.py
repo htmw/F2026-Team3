@@ -10,6 +10,7 @@ from models import Advisor, AdvisorAvailability, ApprovalRequest, Meeting, Progr
 from services import approvals
 from services.advisees import grad_label, initials, levels, last_contact, short_name
 from services.catalog import current_term, next_term
+from services.early_alerts import service as early_alerts
 from services.preferences import GRADUATION_MONTHS
 
 QUEUE_LIMIT = 5
@@ -173,4 +174,5 @@ def build(db: Session, advisor: Advisor, day: date | None = None) -> dict:
         "caseload": [{"label": label, "n": counts[level], "tone": tone} for level, label, tone in CASELOAD],
         "graduation": graduation_buckets(db, students),
         "prechecks": approvals.prechecks_on(db, advisor),
+        "alerts": early_alerts.for_dashboard(db, advisor),
     }

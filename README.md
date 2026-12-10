@@ -91,6 +91,10 @@ passwords lock an email for 15 minutes.
 - `GOOGLE_*` / `MICROSOFT_*`: needed to connect Google or Outlook calendars under Integrations.
 - Daily jobs (run from `backend/`): `python scripts/send_reminders.py` (meeting reminders, stale approval
   reminders) and `python scripts/prune.py` (deletes audit events and AI threads past their retention).
+- Every 15 minutes (Task Scheduler / cron, from `backend/`): `python scripts/sync_integrations.py` runs the
+  connected SIS / LMS integrations (Admin → Integrations) whose schedule is due (hourly, or daily at 06:00).
+  On an existing database (the shared Neon one) run `python scripts/add_alert_tables.py` once first: it creates
+  the early-alert and sync tables and columns.
 
 ### Changing the database schema
 

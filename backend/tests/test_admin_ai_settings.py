@@ -56,7 +56,9 @@ def test_settings_routes_need_an_admin(client, as_user):
 
 
 def test_get_returns_defaults(admin):
-    assert admin.get(f"{AI}/settings").json() == {**ai_config.DEFAULTS, "claudeAvailable": False, "geminiAvailable": False}
+    body = admin.get(f"{AI}/settings").json()
+    assert body.pop("knowledgeDocuments") >= 4  # live knowledge base documents (spec 40)
+    assert body == {**ai_config.DEFAULTS, "claudeAvailable": False, "geminiAvailable": False}
 
 
 def test_patch_merges_dedupes_and_audits(admin):

@@ -94,7 +94,7 @@ def test_ai_quality_and_questions(db, added):
     assert [row["pct"] for row in empty] == [None, None, None]
     assert empty[0]["note"] == "From 0 student ratings this week"
 
-    added(AiThread(id=99001, student_id=101, title="Quality test", created_at=at(QUIET), updated_at=at(QUIET)))
+    added(AiThread(id=99001, user_id=1, student_id=101, title="Quality test", created_at=at(QUIET), updated_at=at(QUIET)))
     added(AiMessage(id=99101, thread_id=99001, role="user", text="Q", created_at=at(QUIET)),
           AiMessage(id=99102, thread_id=99001, role="assistant", text="A1", rating=1, created_at=at(QUIET)),
           AiMessage(id=99103, thread_id=99001, role="assistant", text="A2", rating=-1, created_at=at(QUIET)),

@@ -32,7 +32,7 @@ def update_settings(body: AiSettingsPatch, request: Request, user: User = Depend
 @router.post("/test", response_model=AiTestOut)
 def test_question(body: AiTestIn, user: User = Depends(admin_only), db: Session = Depends(get_db)):
     patch = body.settings.model_dump(exclude_unset=True, by_alias=True)
-    return ai.test_answer(db, body.student_id, body.question, patch)
+    return ai.test_answer(db, body.student_id, body.question, patch, body.ask_as)
 
 
 @router.get("/flags", response_model=FlagsOut)

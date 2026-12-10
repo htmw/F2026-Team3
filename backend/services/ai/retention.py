@@ -34,11 +34,12 @@ def prune_threads(db: Session, day: date | None = None) -> int:
         cutoff = datetime.combine(day, datetime.min.time(), local_zone()) - KEEP[rule]
         query = query.filter(AiThread.updated_at < cutoff)
     else:  # Until graduation
-        graduated = [student_id for student_id, label in db.query(Student.student_id, Student.expected_graduation)
-                     if (when := graduation_date(label)) is not None and when + GRACE < day]
+        # A student's own threads (owner = the student's user); advisors' threads about them stay (spec 40).
+        graduated = [user_id for user_id, label in db.query(Student.user_id, Student.expected_graduation)
+                     if (when := graduation_date(label)) is not None and when + GRACE < day and user_id is not None]
         if not graduated:
             return 0
-        query = query.filter(AiThread.student_id.in_(graduated))
+        query = query.filter(AiThread.user_id.in_(graduated))
     count = query.delete(synchronize_session=False)
     db.commit()
     return count

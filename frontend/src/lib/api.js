@@ -13,8 +13,9 @@ export class ApiError extends Error {
 // Absolute URL for an API path, for links the browser follows itself (e.g. CSV export downloads).
 export const apiUrl = (path) => `${API_URL}${path}`
 
-// Sends `body` as JSON by default. Pass `contentType` (e.g. 'text/csv') to send a string or File as-is.
-export async function api(path, { method = 'GET', body, signal, contentType } = {}) {
+// Sends `body` as JSON by default. Pass `contentType` (e.g. 'text/csv') to send a string or File as-is, and `headers`
+// for extra request headers (e.g. X-Filename on raw uploads).
+export async function api(path, { method = 'GET', body, signal, contentType, headers } = {}) {
   const hasBody = body !== undefined
   let response
   try {
@@ -22,7 +23,7 @@ export async function api(path, { method = 'GET', body, signal, contentType } = 
       method,
       signal,
       credentials: 'include',
-      headers: hasBody ? { 'Content-Type': contentType ?? 'application/json' } : undefined,
+      headers: hasBody || headers ? { ...(hasBody ? { 'Content-Type': contentType ?? 'application/json' } : {}), ...headers } : undefined,
       body: hasBody ? (contentType ? body : JSON.stringify(body)) : undefined,
     })
   } catch (err) {

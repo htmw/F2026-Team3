@@ -34,6 +34,7 @@ const NOTIFY_TOGGLES = [
   ['suggestions', 'Acadmate suggestions', 'Study blocks, course ideas and plan changes.'],
   ['weeklySummary', 'Weekly summary email', 'Every Sunday evening: the week ahead.'],
   ['sms', 'Text message alerts', 'Only for deadlines due within 24 hours.'],
+  ['alerts', 'Academic alerts by email', 'When absences, missed work or a course grade need attention. The notice in Messages always appears.'],
 ]
 
 const AI_TOGGLES = [

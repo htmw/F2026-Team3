@@ -25,6 +25,7 @@ class NotifyPrefs(Strict):
     suggestions: bool
     weekly_summary: bool
     sms: bool
+    alerts: bool
 
 
 class AiPrefs(Strict):
@@ -53,6 +54,7 @@ class NotifyPatch(Strict):
     suggestions: bool | None = None
     weekly_summary: bool | None = None
     sms: bool | None = None
+    alerts: bool | None = None
 
 
 class AiPatch(Strict):

@@ -1,6 +1,7 @@
 import { useState } from 'react'
 import { useParams } from 'react-router-dom'
 import PageHeader from '../../components/layout/PageHeader.jsx'
+import AlertList from '../../components/advisor/AlertList.jsx'
 import RequirementBars from '../../components/academics/RequirementBars.jsx'
 import Breadcrumb from '../../components/ui/Breadcrumb.jsx'
 import Button from '../../components/ui/Button.jsx'
@@ -53,6 +54,7 @@ export default function AdvisorStudentRecord() {
         <PageHeader title={student.name} subtitle={student.subtitle} initials={me?.initials}
           actions={(
             <>
+              <Button variant="secondary" to={`/advisor/ai-assistant?studentId=${student.id}`}>Ask AI about {student.firstName}</Button>
               <Button variant="secondary" to={`/advisor/messages?to=${student.userId}`}>Message {student.firstName}</Button>
               <Button to={`/advisor/meetings?book=${student.id}`}>Schedule follow-up</Button>
             </>
@@ -67,6 +69,12 @@ export default function AdvisorStudentRecord() {
 
       <div className="grid grid-cols-1 items-start gap-4 lg:grid-cols-[minmax(0,1fr)_360px]">
         <div className="flex min-w-0 flex-col gap-4">
+          <Card as="section" aria-label="Alerts" className="gap-3">
+            <CardHeader title="Alerts" subtitle="Falling grades, absences and missed work" />
+            {data.alerts?.length
+              ? <AlertList alerts={data.alerts} onChange={reload} />
+              : <Empty>No alerts this term.</Empty>}
+          </Card>
           <PlanReview key={data.review?.requestId ?? 'none'} review={data.review} plannedTerm={data.plannedTerm}
             firstName={student.firstName} onChanged={reload} />
           <Card as="section" aria-label="Degree progress" className="gap-5">

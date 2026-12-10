@@ -1,0 +1,58 @@
+{
+  "_note": "Invented sample data for the spec 41 demo provider. Emails match seed_data.py. Not real student records. CS 999 (not in the catalog) and unknown.student@pac.edu (no account) are skipped on purpose.",
+  "updatedAt": "2026-10-01T06:00:00+00:00",
+  "courses": [
+    {
+      "id": "demo-608",
+      "code": "CS608-01 Algorithms & Computing Theory",
+      "name": "Algorithms & Computing Theory",
+      "term": "Fall 2026",
+      "siteUrl": "https://lms.example.edu/courses/608",
+      "students": [
+        {"email": "amara.okafor@pac.edu", "score": 87.8, "held": 9, "absences": 0},
+        {"email": "marcus.tran@pac.edu", "score": 68, "held": 11, "absences": 5},
+        {"email": "unknown.student@pac.edu", "score": 90, "held": 11, "absences": 0}
+      ],
+      "assignments": [
+        {
+          "id": "demo-608-ps5", "title": "Problem set 5", "dueAt": "2026-10-20T03:59:00+00:00", "points": 20,
+          "submissions": [
+            {"email": "amara.okafor@pac.edu"},
+            {"email": "marcus.tran@pac.edu"}
+          ]
+        }
+      ]
+    },
+    {
+      "id": "demo-675",
+      "code": "CS675-01 Data Science",
+      "name": "Data Science",
+      "term": "Fall 2026",
+      "siteUrl": "https://lms.example.edu/courses/675",
+      "students": [
+        {"email": "amara.okafor@pac.edu", "score": 91.9, "held": 9, "absences": 0},
+        {"email": "kofi.mensah@pac.edu", "score": 88, "held": 9, "absences": 1},
+        {"email": "lena.fischer@pac.edu", "score": 93, "held": 9, "absences": 0},
+        {"email": "diego.alvarez@pac.edu", "score": 81, "held": 9, "absences": 2}
+      ],
+      "assignments": [
+        {
+          "id": "demo-675-lab4", "title": "Lab 4: Feature engineering", "dueAt": "2026-09-25T03:59:00+00:00", "points": 10,
+          "submissions": [
+            {"email": "amara.okafor@pac.edu", "submittedAt": "2026-09-24T20:10:00+00:00", "score": 90},
+            {"email": "kofi.mensah@pac.edu", "submittedAt": "2026-09-24T22:45:00+00:00", "score": 85},
+            {"email": "lena.fischer@pac.edu", "submittedAt": "2026-09-23T18:00:00+00:00", "score": 95},
+            {"email": "diego.alvarez@pac.edu", "missing": true}
+          ]
+        }
+      ]
+    },
+    {
+      "id": "demo-999",
+      "code": "CS 999 Special Topics",
+      "name": "Special Topics",
+      "term": "Fall 2026",
+      "students": [{"email": "amara.okafor@pac.edu", "score": 95, "held": 4, "absences": 0}]
+    }
+  ]
+}

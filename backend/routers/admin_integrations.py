@@ -1,8 +1,10 @@
 """/admin/integrations, /admin/imports, /admin/api-keys and /admin/reports/* (spec 35)."""
 from typing import Literal
 
-from fastapi import APIRouter, Body, Depends, Header, Query, Request, Response, status
+from fastapi import APIRouter, BackgroundTasks, Body, Depends, Header, Query, Request, Response, status
+from fastapi.exceptions import RequestValidationError
 from fastapi.responses import RedirectResponse
+from pydantic import ValidationError
 from sqlalchemy.orm import Session
 
 from core.config import settings
@@ -11,8 +13,9 @@ from core.errors import bad_request
 from database import get_db
 from models import User
 from schemas.integrations import (ApiKeyCreated, ApiKeyIn, ApiKeysOut, ImportOut, IntegrationOut, IntegrationsOut,
-                                  OAuthUrlOut, SmtpIn)
+                                  OAuthUrlOut, SkippedOut, SmtpIn, SyncConnectIn, SyncRunsOut, SyncStartedOut)
 from services import admin_overview, api_keys, imports, integrations
+from services.sis import sync as sis_sync
 from services.audit import request_ip
 
 router = APIRouter(prefix="/api/v1/admin", tags=["Admin · Integrations"])
@@ -26,11 +29,17 @@ def list_integrations(user: User = Depends(admin_only), db: Session = Depends(ge
 
 
 @router.post("/integrations/{integration_id}/connect", response_model=IntegrationOut | OAuthUrlOut)
-def connect(integration_id: str, request: Request, body: SmtpIn | None = None, user: User = Depends(admin_only),
+def connect(integration_id: str, request: Request, body: dict | None = Body(None), user: User = Depends(admin_only),
             db: Session = Depends(get_db)):
-    """SMTP takes the server settings and sends a test email first; a calendar returns the provider's sign-in URL."""
-    smtp = body.model_dump(by_alias=True) if body else None
-    return integrations.connect(db, user, integration_id, smtp, str(request.base_url), ip=request_ip(request))
+    """SMTP takes the server settings and sends a test email first; SIS / LMS take the provider settings and test
+    them first (spec 41); a calendar returns the provider's sign-in URL."""
+    schema = SyncConnectIn if integration_id in integrations.SYNCED else SmtpIn
+    try:
+        parsed = schema.model_validate(body) if body else None
+    except ValidationError as err:
+        raise RequestValidationError(err.errors()) from None
+    payload = parsed.model_dump(by_alias=True, exclude_none=True) if parsed else None
+    return integrations.connect(db, user, integration_id, payload, str(request.base_url), ip=request_ip(request))
 
 
 @router.get("/integrations/{integration_id}/callback", include_in_schema=False)
@@ -45,13 +54,30 @@ def disconnect(integration_id: str, request: Request, user: User = Depends(admin
     return integrations.disconnect(db, user, integration_id, ip=request_ip(request))
 
 
-@router.post("/integrations/{integration_id}/sync", response_model=IntegrationOut)
-def sync(integration_id: str, request: Request, user: User = Depends(admin_only), db: Session = Depends(get_db)):
-    return integrations.sync(db, user, integration_id, ip=request_ip(request))
+@router.post("/integrations/{integration_id}/sync", response_model=IntegrationOut | SyncStartedOut)
+def sync(integration_id: str, request: Request, response: Response, background: BackgroundTasks,
+         user: User = Depends(admin_only), db: Session = Depends(get_db)):
+    """SIS / LMS answer 202 {"runId"} and sync in the background (spec 41); the others sync before answering."""
+    result = integrations.sync(db, user, integration_id, ip=request_ip(request))
+    if "runId" in result:
+        response.status_code = status.HTTP_202_ACCEPTED
+        background.add_task(sis_sync.run, result["runId"])
+    return result
+
+
+@router.get("/integrations/{integration_id}/runs", response_model=SyncRunsOut)
+def sync_runs(integration_id: str, limit: int = Query(10, ge=1, le=20), user: User = Depends(admin_only),
+              db: Session = Depends(get_db)):
+    return {"runs": sis_sync.runs(db, integration_id, limit)}
+
+
+@router.get("/integrations/runs/{run_id}/skipped", response_model=SkippedOut)
+def sync_skipped(run_id: int, user: User = Depends(admin_only), db: Session = Depends(get_db)):
+    return {"skipped": sis_sync.skipped(db, run_id)}
 
 
 @router.post("/imports", response_model=ImportOut)
-def run_import(request: Request, type: Literal["courses", "enrollments", "grades"] = Query(...),
+def run_import(request: Request, type: Literal["courses", "enrollments", "grades", "attendance"] = Query(...),
                body: bytes = Body(..., media_type="text/csv"), x_filename: str | None = Header(None, max_length=200),
                user: User = Depends(admin_only), db: Session = Depends(get_db)):
     if len(body) > imports.MAX_IMPORT_BYTES:

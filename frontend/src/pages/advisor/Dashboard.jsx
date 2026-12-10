@@ -16,6 +16,7 @@ import { useApi } from '../../lib/useApi.js'
 import { optimisticAction } from '../../lib/optimistic.js'
 import { greeting } from '../../lib/dates.js'
 import { CASELOAD_COLOR, REQUEST_TYPE_TONE, RISK_TONE } from '../../lib/status.js'
+import AlertList from '../../components/advisor/AlertList.jsx'
 
 const QUEUE_TABS = ['All', 'Plans', 'Forms and requests']
 
@@ -94,6 +95,19 @@ function TodayMeetings({ label, meetings }) {
         </div>
       ))}
       {meetings.length === 0 && <Empty>No meetings today.</Empty>}
+    </Card>
+  )
+}
+
+// Early alerts (spec 41): open alerts, newest first. Acknowledged or resolved ones leave the card.
+function NewAlerts({ alerts, onChange }) {
+  return (
+    <Card as="section" className="gap-3.5 md:col-span-3">
+      <CardHeader title="New alerts" subtitle="Falling grades, absences and missed work"
+        action={<Link to="/advisor/advisees?status=At%20risk" className="text-[13px] font-semibold">View all alerts</Link>} />
+      {alerts.length > 0
+        ? <AlertList alerts={alerts} onChange={onChange} showStudent />
+        : <Empty>No new alerts. You'll get a notice when something changes.</Empty>}
     </Card>
   )
 }
@@ -200,6 +214,8 @@ export default function AdvisorDashboard() {
       <div className="grid grid-cols-1 gap-4 md:grid-cols-3">
         <ApprovalQueue items={data.queue} total={data.queueTotal} onApprove={approve} prechecks={data.prechecks} />
         <TodayMeetings label={data.today.label} meetings={data.today.meetings} />
+        <NewAlerts alerts={data.alerts ?? []}
+          onChange={(updated) => setData((current) => ({ ...current, alerts: current.alerts.filter((a) => a.id !== updated.id) }))} />
         <AttentionList students={data.attention} />
         <Caseload caseload={data.caseload} graduation={data.graduation} />
       </div>

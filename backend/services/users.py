@@ -149,7 +149,7 @@ def export(db: Session, user: User) -> dict:
             _row(title=event.title, type=event.type, date=event.date, start=event.start_time.strftime("%H:%M"),
                  end=event.end_time.strftime("%H:%M"), location=event.location, note=event.note)
             for event in db.query(Event).filter(Event.student_id == student.student_id).order_by(Event.date, Event.start_time)]
-        for thread in db.query(AiThread).filter(AiThread.student_id == student.student_id).order_by(AiThread.created_at):
+        for thread in db.query(AiThread).filter(AiThread.user_id == user.user_id).order_by(AiThread.created_at):
             messages = db.query(AiMessage).filter(AiMessage.thread_id == thread.id).order_by(AiMessage.created_at, AiMessage.id)
             data["aiThreads"].append({"title": thread.title, "createdAt": iso_z(thread.created_at), "messages": [
                 _row(role=message.role, text=message.text, createdAt=message.created_at) for message in messages]})
@@ -179,7 +179,7 @@ def delete_self(db: Session, user: User, password: str | None, ip: str | None = 
     student = _student(db, user)
     if student is not None:
         meetings.cancel_future_for(db, student)  # before the name is anonymised: the staff notice names the student
-        db.query(AiThread).filter(AiThread.student_id == student.student_id).delete(synchronize_session=False)
+        db.query(AiThread).filter(AiThread.user_id == user.user_id).delete(synchronize_session=False)
         db.query(Event).filter(Event.student_id == student.student_id).delete(synchronize_session=False)
         db.query(CalendarFeed).filter(CalendarFeed.student_id == student.student_id).delete(synchronize_session=False)
         student.name = DELETED_NAME

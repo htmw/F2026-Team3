@@ -37,6 +37,7 @@ def build_dashboard(db: Session, student: Student) -> dict:
         "recommendation": (next_term_recommendation, lambda: None),  # AI advisor (spec 13)
         "alert": (degree_alert, lambda: None),  # degree audit (spec 12)
         "tasks": (upcoming_tasks, list),  # assignments (spec 15)
+        "academic_alerts": (_academic_alerts, list),  # early alerts (spec 41)
     }
     payload = {}
     for key, (build, empty) in sections.items():
@@ -49,6 +50,12 @@ def build_dashboard(db: Session, student: Student) -> dict:
     return payload
 
 
+
+
+def _academic_alerts(db: Session, student: Student) -> list[dict]:
+    from services.early_alerts import service as early_alerts  # imported here: it imports the advisor modules
+
+    return early_alerts.student_alerts(db, student)
 
 
 def _enrollments(db: Session, student: Student):

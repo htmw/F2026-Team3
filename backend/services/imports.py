@@ -1,8 +1,9 @@
-"""CSV data import (spec 35): courses, enrollments and grades. A header row is required; bad rows are skipped and
+"""CSV data import (spec 35): courses, enrollments, grades and attendance (spec 41). A header row is required; bad rows are skipped and
 reported by line, the rest are upserted in one transaction. Imports write the published tables directly (a data
 load, not a catalog draft). GPA and credits are computed from enrollments, so dashboards update by themselves."""
 import csv
 import io
+import logging
 import re
 
 from sqlalchemy import func
@@ -16,12 +17,16 @@ from services.academics import POINTS
 from services.admin_users import MAX_IMPORT_BYTES, MAX_IMPORT_ROWS  # noqa: F401 (re-exported for the router)
 from services.ai import recommend
 
+logger = logging.getLogger("acadmate.imports")
+
 HEADERS = {
     "courses": [["code", "name", "credits", "type", "description"]],
     "enrollments": [["student_email", "course_code", "term", "status"]],
     "grades": [["student_email", "course_code", "term", "grade", "grade_points"],
                ["student_email", "course_code", "term", "component", "weight", "score"]],
+    "attendance": [["student_email", "course_code", "term", "sessions_held", "absences"]],  # spec 41
 }
+ALERT_KINDS = ("enrollments", "grades", "attendance")  # imports that can change an early alert (spec 41)
 COURSE_TYPES = ("Foundation", "Core", "Elective", "Capstone")
 STATUSES = ("in_progress", "completed", "failed", "withdrawn")  # matches the enrollment_status enum
 CODE = re.compile(r"^[A-Z]{2,4} \d{3}[A-Z]?$")
@@ -52,6 +57,7 @@ class _Lookups:
         self.db = db
         self.courses = {course.course_code.upper(): course for course in db.query(Course)}
         self.terms = {term.name.lower(): term for term in db.query(Term)}
+        self.touched: set[int] = set()  # student ids of imported rows (early alerts, spec 41)
 
     def student(self, email: str) -> Student:
         if not email:
@@ -60,6 +66,7 @@ class _Lookups:
                    .filter(func.lower(User.email) == email.lower()).one_or_none())
         if student is None:
             raise Skip(f"No student with email {email}")
+        self.touched.add(student.student_id)
         return student
 
     def course(self, code: str) -> Course:
@@ -154,7 +161,23 @@ def _grade_row(db: Session, look: _Lookups, row: dict) -> bool:
     return created
 
 
-APPLY = {"courses": _course_row, "enrollments": _enrollment_row, "grades": _grade_row}
+def _attendance_row(db: Session, look: _Lookups, row: dict) -> bool:
+    """Classes held and absences so far for an existing enrollment (always an update)."""
+    student, course, term = look.student(row["student_email"]), look.course(row["course_code"]), look.term(row["term"])
+    enrollment = look.enrollment(student, course, term)
+    if enrollment is None:
+        raise Skip(f"{student.name} isn't enrolled in {course.course_code} in {term.name}")
+    held = _number(row["sessions_held"], "sessions_held", 0, 500)
+    absences = _number(row["absences"], "absences", 0, 500)
+    if held != int(held) or absences != int(absences):
+        raise Skip("sessions_held and absences must be whole numbers")
+    if absences > held:
+        raise Skip("absences can't be more than sessions_held")
+    enrollment.sessions_held, enrollment.absences = int(held), int(absences)
+    return False
+
+
+APPLY = {"courses": _course_row, "enrollments": _enrollment_row, "grades": _grade_row, "attendance": _attendance_row}
 
 
 def _parse(kind: str, text: str) -> tuple[list[str], list[tuple[int, dict]]]:
@@ -211,7 +234,21 @@ def run(db: Session, admin: User, kind: str, text: str, filename: str | None = N
                  ("import", kind), {"created": created, "updated": updated, "skipped": len(skipped)}, ip=ip)
     db.commit()
     recommend._cache.clear()  # the dashboard recommendation may depend on what was imported
+    if kind in ALERT_KINDS and look.touched:
+        _check_alerts(db, sorted(look.touched))
     return {"jobId": job.id, "created": created, "updated": updated, "skipped": skipped, "message": message}
+
+
+def _check_alerts(db: Session, student_ids: list[int]) -> None:
+    """Early alerts for the imported students (spec 41). A failure here never fails the import."""
+    from services.early_alerts import service as early_alerts  # imported here: it imports the advisor modules
+
+    try:
+        early_alerts.snapshot(db, student_ids=student_ids)
+        early_alerts.evaluate(db, student_ids=student_ids)
+    except Exception:
+        db.rollback()
+        logger.exception("Early alerts failed after an import")
 
 
 def rerun_latest(db: Session, admin: User, ip: str | None = None) -> dict:

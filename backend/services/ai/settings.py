@@ -10,14 +10,18 @@ from models import SystemSetting, User
 from services import audit
 
 DEFAULTS = {
-    "features": {"advisor": True, "planSuggestions": True, "gradeInsights": True, "proactiveTips": True},
-    "sources": {"catalog": True, "audits": True, "grades": True, "schedules": True},
+    "features": {"advisor": True, "planSuggestions": True, "gradeInsights": True, "proactiveTips": True,
+                 "advisorAssistant": True},  # spec 40: the advisors' AI assistant
+    "sources": {"catalog": True, "audits": True, "grades": True, "schedules": True,
+                "knowledge": True},  # spec 40: answer policy questions from the approved knowledge base
     "style": "Balanced",  # Concise / Balanced / Detailed
     "blockedTopics": ["Visa and immigration", "Mental health", "Financial aid", "Grade appeals"],
     "engine": "Claude",  # Claude / Gemini / Rules
     "dailyLimit": 25,
+    "dailyLimitAdvisor": 50,
+    "grounding": {"mode": "strict", "passages": 5},  # strict / flexible; passages per answer 3 / 5 / 8 (spec 40)
 }
-GROUPS = ("features", "sources")  # merged per key; every other setting is replaced whole
+GROUPS = ("features", "sources", "grounding")  # merged per key; every other setting is replaced whole
 KEY = "ai"
 
 
@@ -58,8 +62,10 @@ def gemini_available() -> bool:
     return bool(env.GEMINI_API_KEY)
 
 def public(db: Session) -> dict:
-    """The GET /admin/ai/settings shape."""
-    return {**ai_settings(db), "claudeAvailable": claude_available(), "geminiAvailable": gemini_available()}
+    """The GET /admin/ai/settings shape, with the live knowledge base document count (spec 40)."""
+    from services import knowledge
+    return {**ai_settings(db), "claudeAvailable": claude_available(), "geminiAvailable": gemini_available(),
+            "knowledgeDocuments": knowledge.summary(db)["live"]}
 
 def _flat(cfg: dict) -> dict:
     flat = {}

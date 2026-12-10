@@ -1,5 +1,6 @@
 """Deterministic answers from the student's records (always available; the Claude engine falls back to it).
-Intents are matched by keywords, most specific first. Every answer lists the sources it read."""
+Intents are matched by keywords, most specific first. Every answer lists the sources it read. Policy questions, and
+questions no intent matches, are answered by quoting the retrieved knowledge base passages with [n] markers (spec 40)."""
 import re
 from datetime import time
 
@@ -8,6 +9,7 @@ from sqlalchemy.orm import Session
 from core.time import DAY_NAMES as WEEKDAYS, short_date
 from models import Course, CourseOffering, CourseSection, Program, Student, Term
 from services.ai.context import advisor_of, catalog_label
+from services.ai import retrieval
 from services.ai.plans import find_codes
 from services.catalog import current_term, next_term, prerequisite_map
 from services.courses import meeting_days, when_text
@@ -330,9 +332,54 @@ def move_course_answer(db: Session, student: Student, ctx: dict, text: str, code
     return _reply(message, sources)
 
 
-def answer(db: Session, student: Student, text: str, ctx: dict) -> dict:
+PLAN_WORDS = ("plan", "spring", "summer", "fall", "next semester", "next term", "schedule", "elective", "email",
+              "on track", "move", "postpone", "together", "conflict")
+WORD = re.compile(r"[a-z0-9.]{3,}")
+STOP = {"what", "when", "where", "which", "does", "the", "and", "for", "can", "how", "happens", "will", "with", "about",
+        "that", "this", "there", "have", "are", "you", "your"}
+
+
+def _words(text: str) -> set[str]:
+    return {w.strip(".") for w in WORD.findall(text.lower())} - STOP
+
+
+def _best_sentence(content: str, question: str) -> tuple[int, str]:
+    """(overlap with the question, the passage sentence sharing the most words with it)."""
+    from services.knowledge.chunker import sentences
+    wanted = _words(question)
+    parts = sentences(content) or [content]
+    scored = [(len(wanted & _words(s)), -i, s) for i, s in enumerate(parts)]
+    overlap, _, sentence = max(scored)
+    return overlap, sentence
+
+
+def knowledge_answer(text: str, rag: dict) -> dict:
+    """The best sentences of the two passages (of the first five) that share the most words with the question, each
+    with its [n] marker, in retrieval order."""
+    ranked = []
+    for n, hit in enumerate(rag["registry"].items[:5], start=1):
+        overlap, sentence = _best_sentence(hit["content"], text)
+        ranked.append((overlap, -n, n, sentence))
+    chosen = sorted(sorted(ranked, reverse=True)[:2], key=lambda row: row[2])
+    lines = [f"• {sentence} [{n}]" for _, _, n, sentence in chosen]
+    return _reply("Here's what the approved documents say:\n\n" + "\n".join(lines)
+                  + "\n\nAsk your advisor if you're not sure how this applies to you.", ["Knowledge base"])
+
+
+def _has_passages(ctx: dict) -> bool:
+    rag = ctx.get("rag")
+    return bool(rag and rag["registry"].items)
+
+
+def answer(db: Session, student: Student | None, text: str, ctx: dict) -> dict:
+    if student is None:  # an advisor's question without a selected advisee: only the documents can answer
+        return knowledge_answer(text, ctx["rag"]) if _has_passages(ctx) else _reply(FALLBACK, [])
     lowered = text.lower()
     codes = find_codes(text)
+    # A policy question that isn't about the student's courses or plan is answered from the documents first.
+    if (_has_passages(ctx) and not codes and retrieval.is_policy_question(text)
+            and not any(word in lowered for word in PLAN_WORDS)):
+        return knowledge_answer(text, ctx["rag"])
     if codes and _has(
         lowered, "move", "moving", "postpone", "postponing",
         "defer", "deferring", "delay", "delaying",
@@ -353,4 +400,6 @@ def answer(db: Session, student: Student, text: str, ctx: dict) -> dict:
         return plan_answer(db, student, ctx)
     if _has(lowered, "on track", "graduate", "graduation", "progress", "credits"):
         return on_track_answer(db, student, ctx)
+    if _has_passages(ctx):
+        return knowledge_answer(text, ctx["rag"])
     return _reply(FALLBACK, [])

@@ -17,6 +17,7 @@ from services.assignments import on_time_rate
 from services.catalog import current_term, next_term
 from services.dashboard import gpa_status, gpa_summary
 from services.degree_audit import assign_groups, group_out, student_courses
+from services.early_alerts import service as early_alerts
 from services.meetings import FORMAT_LABELS
 
 UNDO_WINDOW = timedelta(minutes=10)
@@ -254,7 +255,7 @@ def activity(db: Session, student: Student, shared_ai: bool, limit: int = ACTIVI
         score = f" ({submission.score_text})" if submission.score_text else ""
         entries.append((submission.submitted_at, f"Completed {assignment.title}{score}."))
     if shared_ai:
-        threads = (db.query(AiThread).filter(AiThread.student_id == student.student_id)
+        threads = (db.query(AiThread).filter(AiThread.user_id == student.user_id)  # their own threads, not advisors'
                    .order_by(AiThread.updated_at.desc()).limit(limit))
         for thread in threads:
             entries.append((thread.updated_at, f"Asked Acadmate: “{thread.title}”"))
@@ -277,6 +278,7 @@ def record(db: Session, advisor: Advisor, student_id: int) -> dict:
         "notes": notes(db, student, viewer),
         "activity": activity(db, student, shared_ai),
         "aiShared": shared_ai,
+        "alerts": early_alerts.for_record(db, student),
     }
 
 

@@ -217,7 +217,7 @@ def test_delete_account(client, new_student):
         student = db.query(Student).filter(Student.user_id == new_student.user_id).one()
         student_id = student.student_id
         db.add(Enrollment(student_id=student_id, course_id=11, term="Fall 2025", status="completed", grade="A", grade_points=4))
-        db.add(AiThread(student_id=student_id, title="Hello"))
+        db.add(AiThread(user_id=new_student.user_id, student_id=student_id, title="Hello"))
         db.commit()
     client.patch(PREFS, json={"aiStyle": "Detailed"})
 

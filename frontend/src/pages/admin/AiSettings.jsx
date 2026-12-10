@@ -21,6 +21,7 @@ const FEATURES = [
   ['planSuggestions', 'Course-plan suggestions', 'Answers may propose courses for a student’s plan.'],
   ['gradeInsights', 'Grade-based insights', 'Answers may use grades and GPA.'],
   ['proactiveTips', 'Proactive dashboard tips', 'Show the next-term recommendation on student dashboards.'],
+  ['advisorAssistant', 'Advisor assistant', 'Advisors can ask Acadmate about policies, procedures and their advisees.'],
 ]
 const SOURCES = [
   ['catalog', 'Course catalog', 'Courses, prerequisites and when they are offered.'],
@@ -28,7 +29,7 @@ const SOURCES = [
   ['grades', 'Grades', 'Course grades and GPA.'],
   ['schedules', 'Schedules', 'Classes, events and advising meetings.'],
 ]
-const SETTING_KEYS = ['features', 'sources', 'style', 'blockedTopics', 'engine', 'dailyLimit']
+const SETTING_KEYS = ['features', 'sources', 'style', 'blockedTopics', 'engine', 'dailyLimit', 'dailyLimitAdvisor', 'grounding']
 const pick = (settings) => Object.fromEntries(SETTING_KEYS.map((key) => [key, settings[key]]))
 
 function BlockedTopics({ topics, onChange }) {
@@ -64,6 +65,7 @@ function BlockedTopics({ topics, onChange }) {
 function TestBox({ settings }) {
   const students = useApi('/admin/users?role=student&pageSize=200')
   const [studentId, setStudentId] = useState('')
+  const [askAs, setAskAs] = useState('student')
   const [question, setQuestion] = useState('Am I on track to graduate?')
   const [result, setResult] = useState(null)
   const [running, setRunning] = useState(false)
@@ -75,7 +77,7 @@ function TestBox({ settings }) {
     setRunning(true)
     setError(null)
     try {
-      setResult(await api('/admin/ai/test', { method: 'POST', body: { question: question.trim(), studentId: chosen, settings: pick(settings) } }))
+      setResult(await api('/admin/ai/test', { method: 'POST', body: { question: question.trim(), studentId: chosen, askAs, settings: pick(settings) } }))
     } catch (err) {
       setError(err.message)
     } finally {
@@ -85,7 +87,7 @@ function TestBox({ settings }) {
 
   return (
     <Card as="section" className="gap-4">
-      <CardHeader title="Test box" subtitle="Ask as a student, using the settings on this page (even unsaved ones). Nothing is stored." />
+      <CardHeader title="Test box" subtitle="Ask as a student, or as their advisor, using the settings on this page (even unsaved ones). Nothing is stored." />
       {students.error && <Notice tone="pink">{students.error.message}</Notice>}
       <form className="flex flex-col gap-3" onSubmit={run}>
         <Field id="ai-test-student" label="Answer as">
@@ -93,6 +95,11 @@ function TestBox({ settings }) {
             {students.data?.rows.map((s) => <option key={s.id} value={s.id}>{s.name} · {s.dept}</option>)}
           </Select>
         </Field>
+        <div className="flex flex-col gap-2">
+          <span className="text-sm font-semibold">Ask as</span>
+          <SegmentedTabs label="Ask as" value={askAs} onChange={setAskAs}
+            options={[{ value: 'student', label: 'Student' }, { value: 'advisor', label: 'Their advisor' }]} />
+        </div>
         <Field id="ai-test-question" label="Question">
           <TextInput id="ai-test-question" maxLength={1000} value={question} onChange={(event) => setQuestion(event.target.value)} />
         </Field>
@@ -103,9 +110,23 @@ function TestBox({ settings }) {
         <div className="flex flex-col gap-2 border-t border-canvas pt-3">
           <span className="text-xs font-semibold text-muted">
                         Test only, not saved · {result.engine === 'Rules' ? 'Rule-based answer' : `Answered by ${result.engine}`}
-            {!result.advisorOn && ' · Students can’t ask right now: the AI advisor is turned off'}
+            {!result.advisorOn && (askAs === 'advisor' ? ' · Advisors can’t ask right now: the advisor assistant is turned off'
+              : ' · Students can’t ask right now: the AI advisor is turned off')}
           </span>
           <AiMessage message={result.reply} />
+          {result.reply.retrieved?.length > 0 && (
+            <details className="text-[13px] text-slate">
+              <summary className="cursor-pointer font-semibold">Retrieved passages ({result.reply.retrieved.length})</summary>
+              <ol className="m-0 mt-2 flex flex-col gap-1 pl-5">
+                {result.reply.retrieved.map((hit) => (
+                  <li key={hit.n}>{hit.title}{hit.heading ? ` · ${hit.heading}` : ''} <span className="text-muted">· score {hit.score.toFixed(2)}</span></li>
+                ))}
+              </ol>
+            </details>
+          )}
+          {result.reply.retrieved?.length === 0 && settings.sources.knowledge && (
+            <span className="text-[13px] text-muted">No approved passage matched this question.</span>
+          )}
         </div>
       )}
     </Card>
@@ -173,7 +194,32 @@ export default function AdminAiSettings() {
               <SwitchRow key={key} id={`source-${key}`} label={label} description={description} checked={current.sources[key]}
                 onChange={(next) => set({ sources: { ...current.sources, [key]: next } })} />
             ))}
+            <SwitchRow id="source-knowledge" label="Knowledge base"
+              description={`Approved policies, academic documents, catalogs and advising resources (${data.knowledgeDocuments} live). Answers cite them.`}
+              checked={current.sources.knowledge}
+              onChange={(next) => set({ sources: { ...current.sources, knowledge: next } })} />
+            <Button to="/admin/knowledge" variant="secondary" size="sm" className="mt-2 self-start">Manage knowledge base</Button>
           </div>
+        </Card>
+
+        <Card as="section" className="gap-4">
+          <CardHeader title="Answer grounding" subtitle="How policy questions are answered from the knowledge base" />
+          <div className="flex flex-col gap-2">
+            <SegmentedTabs label="Grounding" value={current.grounding.mode}
+              onChange={(mode) => set({ grounding: { ...current.grounding, mode } })}
+              options={[{ value: 'strict', label: 'Strict' }, { value: 'flexible', label: 'Flexible' }]} />
+            <span className="text-[13px] text-muted">
+              {current.grounding.mode === 'strict'
+                ? 'A policy question without an approved source is handed to an advisor and flagged for review.'
+                : 'Answers may use general knowledge when no document matches, marked as not from the university’s documents.'}
+            </span>
+          </div>
+          <Field id="ai-passages" label="Passages per answer">
+            <Select id="ai-passages" value={current.grounding.passages} className="max-w-[140px]"
+              onChange={(event) => set({ grounding: { ...current.grounding, passages: Number(event.target.value) } })}>
+              {[3, 5, 8].map((n) => <option key={n} value={n}>{n}</option>)}
+            </Select>
+          </Field>
         </Card>
 
         <Card as="section" className="gap-4">
@@ -203,6 +249,10 @@ export default function AdminAiSettings() {
           <Field id="ai-limit" label="Questions per student per day">
             <TextInput id="ai-limit" type="number" min={1} max={500} value={current.dailyLimit} className="max-w-[140px]"
               onChange={(event) => set({ dailyLimit: Math.max(1, Math.min(500, Number(event.target.value) || 1)) })} />
+          </Field>
+          <Field id="ai-limit-advisor" label="Questions per advisor per day">
+            <TextInput id="ai-limit-advisor" type="number" min={1} max={500} value={current.dailyLimitAdvisor} className="max-w-[140px]"
+              onChange={(event) => set({ dailyLimitAdvisor: Math.max(1, Math.min(500, Number(event.target.value) || 1)) })} />
           </Field>
         </Card>
 

@@ -12,6 +12,7 @@ const TYPES = {
     label: 'Grades',
     header: 'student_email,course_code,term,grade,grade_points — or …,component,weight,score',
   },
+  attendance: { label: 'Attendance', header: 'student_email,course_code,term,sessions_held,absences' }, // spec 41
 }
 const MAX_BYTES = 1024 * 1024
 const SHOWN_SKIPS = 5

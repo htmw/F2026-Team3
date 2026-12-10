@@ -65,7 +65,8 @@ def test_context(client, new_student):
     assert data["program"] == "M.S. Computer Science"
     assert data["progress"] == "21 credits earned · 9 in progress"
     assert data["goal"] == "Graduate May 2027" and data["preferences"] == ["Evening classes"]
-    assert data["sources"] == ["Degree audit", "Grades", "Course catalog", "Schedule"]
+    assert data["sources"] == ["Degree audit", "Grades", "Course catalog", "Schedule", "Knowledge base"]
+    assert data["knowledge"]["on"] and data["knowledge"]["documents"] >= 4
     assert data["advisor"] == {"id": 201, "name": "Dr. Sarah Smith"}
     assert data["nextMeeting"] == {"date": "2026-10-01", "time": "15:00"} and data["retention"] == "1 year" and len(data["prompts"]) == 3
 
@@ -263,7 +264,7 @@ def test_claude_engine_tools(client, db, monkeypatch):
     assert seen["cache_control"] == {"type": "ephemeral"}
     assert [tool.to_dict()["name"] for tool in seen["tools"]] == [
         "get_degree_audit", "search_catalog", "get_course_sections", "check_prerequisites",
-        "get_transcript", "get_schedule", "propose_plan"]
+        "get_transcript", "get_schedule", "search_knowledge_base", "propose_plan"]
     assert seen["messages"][-1]["content"].startswith("Plan my Spring 2027 semester\n\n(Today is 2026-10-01.")
     assert reply["text"] == "Take CS 691 and CS 680 in Spring."
     assert [(row["code"], row["fulfills"]) for row in reply["plan"]] == [("CS 691", "Capstone"), ("CS 680", "Electives")]
@@ -299,7 +300,7 @@ def test_gemini_engine_tools(client, db, monkeypatch, ai_settings):
     assert seen["model"] == settings.GEMINI_MODEL
     assert [tool.__name__ for tool in seen["config"].tools] == [
         "get_degree_audit", "search_catalog", "get_course_sections", "check_prerequisites",
-        "get_transcript", "get_schedule", "propose_plan"]
+        "get_transcript", "get_schedule", "search_knowledge_base", "propose_plan"]
     assert seen["history"] == []
     assert seen["message"].startswith("Plan my Spring 2027 semester\n\n(Today is 2026-10-01.")
     assert reply["text"] == "Take CS 691 and CS 680 in Spring."

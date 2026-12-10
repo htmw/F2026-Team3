@@ -440,6 +440,8 @@ def publish(db: Session, admin: User, ip: str | None = None) -> dict:
                  {"courses": counts["course"], "requirements": counts["requirements"], "terms": counts["term"]}, ip=ip)
     db.commit()
     recommend._cache.clear()  # the dashboard's cached recommendation may name a course that changed
+    from services import knowledge  # imported here: knowledge.catalog_sync imports services.catalog
+    knowledge.sync_after_publish(db, admin, ip=ip)  # best effort, after the publish is committed (spec 39)
     return {"published": len(drafts), "message": PUBLISHED}
 
 

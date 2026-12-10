@@ -78,10 +78,10 @@ def test_report_needs_an_admin_or_a_key(client):
 
 def test_list_shape(admin):
     rows = {row["id"]: row for row in admin.get(f"{ADMIN}/integrations").json()["integrations"]}
-    assert list(rows) == ["csv", "mail", "gcal", "outlook"]
+    assert list(rows) == ["csv", "mail", "gcal", "outlook", "sis", "lms"]
     assert (rows["csv"]["status"], rows["csv"]["sync"]) == ("Connected", "Last import today 06:00")
     assert rows["csv"]["log"][0] == {"a": "Imported 1,284 grades", "b": "Today 06:00"}
-    for key in ("mail", "gcal", "outlook"):
+    for key in ("mail", "gcal", "outlook", "sis", "lms"):
         assert (rows[key]["status"], rows[key]["sync"]) == ("Off", "Not connected")
     assert rows["gcal"]["log"] == [{"a": "Never connected", "b": "—"}]
 

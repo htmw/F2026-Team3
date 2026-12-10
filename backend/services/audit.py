@@ -76,6 +76,7 @@ LINKS = {
     "settings:ai": ("/admin/ai", "Open AI settings"),  # spec 34 stores its settings under the "ai" key
     "ai_flag": ("/admin/ai#flags", "Open AI settings"),
     "report": ("/admin", "Open overview"),
+    "knowledge": ("/admin/knowledge?id={id}", "Open knowledge base"),
 }
 
 
