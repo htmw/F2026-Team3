@@ -55,7 +55,7 @@ def test_defaults(client):
         "advisor": {"title": "Faculty advisor, Computer Science", "department": "Computer Science",
                     "office": "Science Hall, Room 4.12", "meetingLength": 30, "bookingWindow": "2 weeks ahead",
                     "autoConfirm": False},
-        "notify": {"newApproval": True, "booking": True, "messages": True, "weeklyDigest": False},
+        "notify": {"newApproval": True, "booking": True, "messages": True, "weeklyDigest": False, "alerts": "instant"},
         "approvals": {"precheck": True, "remindAfter3Days": True},
     }
 

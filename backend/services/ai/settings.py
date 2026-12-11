@@ -16,7 +16,7 @@ DEFAULTS = {
                 "knowledge": True},  # spec 40: answer policy questions from the approved knowledge base
     "style": "Balanced",  # Concise / Balanced / Detailed
     "blockedTopics": ["Visa and immigration", "Mental health", "Financial aid", "Grade appeals"],
-    "engine": "Claude",  # Claude / Gemini / Rules
+    "engine": "Gemini",  # Gemini is the selected default; retained Claude transport is optional
     "dailyLimit": 25,
     "dailyLimitAdvisor": 50,
     "grounding": {"mode": "strict", "passages": 5},  # strict / flexible; passages per answer 3 / 5 / 8 (spec 40)
@@ -47,6 +47,8 @@ def merge(base: dict, patch: dict | None) -> dict:
             merged[key] = _dedupe(value)
         else:
             merged[key] = value
+    if merged["engine"] == "Claude" and not claude_available():
+        merged["engine"] = "Gemini"
     return merged
 
 
@@ -58,8 +60,10 @@ def ai_settings(db: Session) -> dict:
 def claude_available() -> bool:
     return bool(env.ANTHROPIC_API_KEY)
 
+
 def gemini_available() -> bool:
     return bool(env.GEMINI_API_KEY)
+
 
 def public(db: Session) -> dict:
     """The GET /admin/ai/settings shape, with the live knowledge base document count (spec 40)."""

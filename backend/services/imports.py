@@ -20,6 +20,10 @@ from services.ai import recommend
 logger = logging.getLogger("acadmate.imports")
 
 HEADERS = {
+    "schedules": [["offering_id", "assessment_id", "label", "kind", "version", "due_at", "max_score", "known_at"]],
+    "activity": [["enrollment_id", "source_event_id", "occurred_at", "known_at", "count", "event_type"]],
+    "coverage": [["enrollment_id", "source", "starts_at", "through_at", "known_at", "complete", "evidence_reference"]],
+    "submissions": [["enrollment_id", "assessment_id", "version", "submitted_at", "known_at", "grade_available_at", "score", "status", "is_banked"]],
     "courses": [["code", "name", "credits", "type", "description"]],
     "enrollments": [["student_email", "course_code", "term", "status"]],
     "grades": [["student_email", "course_code", "term", "grade", "grade_points"],
@@ -181,20 +185,23 @@ APPLY = {"courses": _course_row, "enrollments": _enrollment_row, "grades": _grad
 
 
 def _parse(kind: str, text: str) -> tuple[list[str], list[tuple[int, dict]]]:
-    reader = csv.reader(io.StringIO(text.lstrip("﻿")))
-    header = [h.strip().lower() for h in next(reader, None) or []]
-    if header not in HEADERS[kind]:
-        expected = " or ".join(",".join(h) for h in HEADERS[kind])
-        raise bad_request(f"The first line must be the header: {expected}.")
-    rows = []
-    for row in reader:
-        if not any(cell.strip() for cell in row):
-            continue
-        cells = [cell.strip() for cell in row]
-        if len(cells) > len(header):
-            rows.append((reader.line_num, None))  # reported as "Too many columns"
-        else:
-            rows.append((reader.line_num, dict(zip(header, cells + [""] * (len(header) - len(cells))))))
+    try:
+        reader = csv.reader(io.StringIO(text.lstrip("﻿")), strict=True)
+        header = [h.strip().lower() for h in next(reader, None) or []]
+        if header not in HEADERS[kind]:
+            expected = " or ".join(",".join(h) for h in HEADERS[kind])
+            raise bad_request(f"The first line must be the header: {expected}.")
+        rows = []
+        for row in reader:
+            if not any(cell.strip() for cell in row):
+                continue
+            cells = [cell.strip() for cell in row]
+            if len(cells) > len(header):
+                rows.append((reader.line_num, None))  # reported as "Too many columns"
+            else:
+                rows.append((reader.line_num, dict(zip(header, cells + [""] * (len(header) - len(cells))))))
+    except csv.Error as exc:
+        raise bad_request(f"Invalid CSV near line {reader.line_num}: {exc}.") from None
     if not rows:
         raise bad_request("The file has no rows.")
     if len(rows) > MAX_IMPORT_ROWS:
@@ -202,11 +209,16 @@ def _parse(kind: str, text: str) -> tuple[list[str], list[tuple[int, dict]]]:
     return header, rows
 
 
-def run(db: Session, admin: User, kind: str, text: str, filename: str | None = None, ip: str | None = None) -> dict:
+def run(db: Session, admin: User, kind: str, text: str, filename: str | None = None, ip: str | None = None,
+        source_rows: list[int] | None = None) -> dict:
     integration = db.get(Integration, "csv")
     if integration is None or not integration.enabled:
         raise conflict("Connect CSV data import first.")
     _, rows = _parse(kind, text)
+    if source_rows is not None:
+        if len(source_rows) != len(rows):
+            raise bad_request("The workbook rows could not be reconciled.")
+        rows = [(number, row) for number, (_, row) in zip(source_rows, rows)]
     look = _Lookups(db)
     created = updated = 0
     skipped = []
@@ -228,6 +240,7 @@ def run(db: Session, admin: User, kind: str, text: str, filename: str | None = N
     job = ImportJob(type=kind, filename=filename, body=text, created=created, updated=updated, skipped=skipped,
                     actor_id=admin.user_id)
     db.add(job)
+    integration.config = {**(integration.config or {}), "latestImportKind": kind}
     integration.last_sync_at, integration.last_error = now(), None
     integrations.event(db, "csv", message)
     audit.record(db, admin, "import.run", message + (f" ({len(skipped)} skipped)" if skipped else ""),
@@ -254,6 +267,9 @@ def _check_alerts(db: Session, student_ids: list[int]) -> None:
 def rerun_latest(db: Session, admin: User, ip: str | None = None) -> dict:
     """Sync now for the CSV integration: imports the newest file again."""
     job = db.query(ImportJob).order_by(ImportJob.created_at.desc(), ImportJob.id.desc()).first()
+    integration = db.get(Integration, "csv")
+    if integration is not None and (integration.config or {}).get("latestImportKind") in ("submissions", "activity", "coverage", "schedules"):
+        raise conflict("The latest upload contains source records. Re-upload that file to verify unchanged records or append corrections.")
     if job is None:
         raise conflict("There's no import to run again yet. Upload a file first.")
     return run(db, admin, job.type, job.body, job.filename, ip=ip)

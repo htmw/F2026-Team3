@@ -61,6 +61,8 @@ def fake_claude(monkeypatch):
             seen["results"] = [named[name](**args) for name, args in tool_calls]
             return {"kind": "answer", "text": text, "payload": box.payload()}
         monkeypatch.setattr(settings, "ANTHROPIC_API_KEY", "test-key")
+        from services.ai import context
+        monkeypatch.setattr(context, "engine_name", lambda cfg: "Claude")
         monkeypatch.setattr(claude_engine, "answer", answer)
         return seen
     return install

@@ -6,6 +6,7 @@ from core.errors import bad_request, conflict, not_found
 from core.time import iso_z
 from models import AiFlag, AiMessage, AiThread, Student, User
 from services.ai import citations
+from schemas.ai import CitationOut
 
 TITLE_LENGTH = 60
 HISTORY_LENGTH = 10
@@ -43,7 +44,7 @@ def message_out(message: AiMessage, db: Session | None = None) -> dict:
         "follow": payload.get("follow"),
         "actions": payload.get("actions") or [],
         "sources": payload.get("sources") or [],
-        "citations": cited,
+        "citations": [CitationOut.model_validate(c).model_dump(by_alias=True, mode="json") if "n" in c else c for c in cited],
         "ungrounded": bool(payload.get("ungrounded")),
         "retrieved": payload.get("retrieved") or [],
         "rating": message.rating,

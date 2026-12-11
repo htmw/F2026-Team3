@@ -154,3 +154,29 @@ class SkippedRecord(ApiModel):
 
 class SkippedOut(ApiModel):
     skipped: list[SkippedRecord]
+
+
+class SubmissionImportOut(ApiModel):
+    created: int
+    unchanged: int
+    skipped: list[SkippedRow]
+    message: str
+
+
+class SourceImportOut(ApiModel):
+    created: int
+    unchanged: int
+    skipped: list[SkippedRow]
+    message: str
+
+
+class AssessmentImportIdentity(ApiModel):
+    line: int
+    assessment_id: int
+    offering_id: int
+    label: str
+    version: int
+
+
+class ScheduleImportOut(SourceImportOut):
+    assessments: list[AssessmentImportIdentity]

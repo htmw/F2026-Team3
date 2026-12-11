@@ -5,6 +5,8 @@ from datetime import date, datetime, time, timedelta, timezone
 
 from sqlalchemy.orm import Session
 
+from services.graduation import graduation_label, has_graduation_target
+
 from core.time import day_label, local_zone, now, short_date, today
 from models import Advisor, AdvisorAvailability, ApprovalRequest, Meeting, Program, Student, User
 from services import approvals
@@ -130,11 +132,12 @@ def today_meetings(db: Session, advisor: Advisor, day: date) -> dict:
 
 
 def graduation_buckets(db: Session, students: list[Student]) -> list[dict]:
-    labels = [f"{GRADUATION_MONTHS[t.season][:3]} {t.year}" for t in (current_term(db), next_term(db)) if t is not None]
+    day = today()
+    labels = [f"May {day.year}", f"Dec {day.year}"] if day.month <= 5 else [f"Dec {day.year}", f"May {day.year + 1}"]
     counts = {label: 0 for label in labels}
     later = 0
     for student in students:
-        label = grad_label(student.expected_graduation)
+        label = grad_label(graduation_label(db, student))
         if label in counts:
             counts[label] += 1
         else:

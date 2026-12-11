@@ -17,7 +17,7 @@ from models import Integration, IntegrationEvent, User
 from services import audit, mailer
 
 CARDS = {
-    "csv": ("CSV data import", "Upload courses, enrollments and grades exported from your school's systems."),
+    "csv": ("Academic data import", "Upload CSV or Excel files for courses, enrollments, grades, assessment schedules, submissions and LMS records."),
     "mail": ("Email (SMTP)", "Sends meeting confirmations, reminders and login details."),
     "gcal": ("Google Calendar", "Lets students and advisors sync Acadmate meetings."),
     "outlook": ("Outlook Calendar", "Lets students and advisors sync Acadmate meetings."),

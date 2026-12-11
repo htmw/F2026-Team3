@@ -4,6 +4,8 @@ from datetime import date, datetime, time, timedelta, timezone
 
 from sqlalchemy.orm import Session
 
+from services.graduation import graduation_label, has_graduation_target
+
 from core.deps import advisor_can_see
 from core.errors import ApiError, forbidden, not_found
 from core.time import local_zone, now, short_date, today
@@ -91,14 +93,14 @@ def stats(db: Session, student: Student, pending_plan: bool) -> list[dict]:
                         "note": f"{done} of {total} on time"}
 
     graduation = ({"tag": "Pending", "tone": "amber", "note": "If this plan is approved"} if pending_plan else
-                  {"tag": "Planned", "tone": "indigo", "note": f"{max(0.0, required - earned):g} credits to go"})
+                  {"tag": "Planned" if has_graduation_target(student) else "Estimate", "tone": "indigo", "note": f"{max(0.0, required - earned):g} credits to go" if has_graduation_target(student) else "At 9 credits each Spring/Fall; current courses must be passed"})
     return [
         {"label": "Cumulative GPA", "value": f"{cumulative:.2f}" if cumulative is not None else "—", "tag": gpa_tag,
          "tone": gpa_tone, "note": gpa_note},
         {"label": "Credits", "value": f"{earned:g} / {required:g}", "tag": f"{pct}%", "tone": "indigo",
          "note": f"{doing:g} in progress · {left:g} left after {term.season if term else 'this term'}"},
         on_time_tile,
-        {"label": "Expected graduation", "value": student.expected_graduation or "—", **graduation},
+        {"label": "Expected graduation", "value": graduation_label(db, student) or "—", **graduation},
     ]
 
 

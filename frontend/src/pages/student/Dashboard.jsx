@@ -1,3 +1,4 @@
+import StudentSupport from '../../components/academics/StudentSupport.jsx'
 import { useState } from 'react'
 import { Link, useNavigate } from 'react-router-dom'
 import PageHeader from '../../components/layout/PageHeader.jsx'
@@ -90,7 +91,7 @@ function AskAcadmate({ recommendation }) {
           <Icon name="sparkle" color="var(--color-navy)" strokeWidth={2.2} />
         </div>
         <h2 className="m-0 text-lg font-bold text-white">Ask Acadmate</h2>
-        <span className="ml-auto text-xs text-haze">AI advisor · reviewed by your department</span>
+        <span className="ml-auto text-xs text-haze">Suggestions for you to review with your advisor</span>
       </div>
 
       {recommendation && (
@@ -271,6 +272,8 @@ export default function StudentDashboard() {
         <Today today={data.today} />
         <Deadlines tasks={data.tasks} />
       </section>
+
+      <StudentSupport />
 
       <CurrentCourses courses={data.courses} />
     </>

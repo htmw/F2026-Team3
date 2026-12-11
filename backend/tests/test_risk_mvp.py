@@ -1,5 +1,5 @@
 import json, os, unittest
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from unittest.mock import patch
 
@@ -11,6 +11,7 @@ from fastapi.testclient import TestClient
 
 from risk_mvp.models import (
     Base,
+    Offering,
     Activity,
     Coverage,
     Submission,
@@ -27,7 +28,11 @@ from risk_mvp.service import (
     model_factors,
     InvalidCutoff,
 )
-from risk_mvp.router import router
+from risk_mvp.router import router, read_db
+from core.deps import get_current_advisor
+from core.errors import register_error_handlers
+from models import AdvisorStudentAssignment
+from types import SimpleNamespace
 
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -217,6 +222,21 @@ class DatabaseTests(unittest.TestCase):
             )['status'] == 'ready'
         )
 
+    def authorized_app(self, student_id):
+        """Route/inference fixture: use an existing assignment and this test's session.
+
+        Transaction setup and unauthenticated/foreign access are covered separately.
+        """
+        advisor_id = self.db.scalar(select(AdvisorStudentAssignment.advisor_id).where(
+            AdvisorStudentAssignment.student_id == student_id))
+        self.assertIsNotNone(advisor_id, 'The test student needs a canonical advisor assignment')
+        app = FastAPI()
+        app.include_router(router)
+        register_error_handlers(app)
+        app.dependency_overrides[get_current_advisor] = lambda: SimpleNamespace(advisor_id=advisor_id)
+        app.dependency_overrides[read_db] = lambda: self.db
+        return app, advisor_id
+
     def tearDown(self):
         self.db.rollback()
         self.db.close()
@@ -358,7 +378,10 @@ class DatabaseTests(unittest.TestCase):
                 self.eligible,
                 CUT
             )['features']['course_day'],
-            28
+            (CUT.date() - self.db.get(
+                Offering,
+                self.db.get(Link, self.eligible).offering_id
+            ).starts_at.astimezone(timezone.utc).date()).days
         )
 
         from services.students import (
@@ -371,8 +394,8 @@ class DatabaseTests(unittest.TestCase):
                 101
             )['recorded_gpa'],
             get_student_profile(
-                101,
-                self.db
+                self.db,
+                101
             )['student']['gpa']
         )
 
@@ -382,8 +405,8 @@ class DatabaseTests(unittest.TestCase):
                 101
             )['completed_credits'],
             get_student_profile(
-                101,
-                self.db
+                self.db,
+                101
             )['student'][
                 'completed_credits'
             ]
@@ -497,22 +520,16 @@ class DatabaseTests(unittest.TestCase):
         )
 
     def test_missing_feed_preserves_summary_without_scoring(self):
-        from risk_mvp.models import Offering
-
-        link = self.db.scalar(
-            select(Link)
-            .join(
-                Offering,
-                Link.offering_id
-                == Offering.id
-            )
-            .where(
-                Link.pattern
-                == 'feed_gap',
-                Offering.term
-                == 'Spring 2027'
-            )
-        )
+        # Explicitly construct the missing-feed case; the current full-population
+        # demo no longer includes a scenario named feed_gap. tearDown rolls back.
+        link = self.db.get(Link, self.eligible)
+        coverage = self.db.scalar(select(Coverage).where(
+            Coverage.enrollment_id == link.enrollment_id,
+            Coverage.source == 'activity', Coverage.known_at <= CUT
+        ).order_by(Coverage.known_at.desc(), Coverage.id.desc()))
+        self.assertIsNotNone(coverage)
+        coverage.complete = False
+        self.db.flush()
 
         with patch(
             'risk_mvp.service.MODEL._load',
@@ -873,8 +890,12 @@ class DatabaseTests(unittest.TestCase):
             )
 
     def test_api_student_selection_insights_cutoffs_and_actual_model(self):
-        app = FastAPI()
-        app.include_router(router)
+        enrollments = Base.metadata.tables['enrollments'].c
+        student_id = self.db.scalar(select(enrollments.student_id).where(
+            enrollments.enrollment_id == self.eligible))
+        app, advisor_id = self.authorized_app(student_id)
+        expected_students = list(self.db.scalars(select(AdvisorStudentAssignment.student_id).where(
+            AdvisorStudentAssignment.advisor_id == advisor_id).order_by(AdvisorStudentAssignment.student_id)))
 
         with (
             patch.dict(
@@ -896,16 +917,12 @@ class DatabaseTests(unittest.TestCase):
             )
 
             self.assertEqual(
-                len(
-                    response.json()[
-                        'students'
-                    ]
-                ),
-                100
+                [row['student_id'] for row in response.json()['students']],
+                expected_students
             )
 
             response = client.get(
-                '/api/v1/research/database/students/101/insights'
+                f'/api/v1/research/database/students/{student_id}/insights'
             )
 
             self.assertEqual(
@@ -1033,7 +1050,8 @@ class DatabaseTests(unittest.TestCase):
 
         for day, reason in [
             (2, 'day 7'),
-            (113, 'ended'),
+            ((offering.ends_at.astimezone(timezone.utc).date() -
+              offering.starts_at.astimezone(timezone.utc).date()).days, 'ended'),
         ]:
             cutoff = (
                 offering.starts_at
@@ -1112,8 +1130,7 @@ class DatabaseTests(unittest.TestCase):
             student
         )
 
-        app = FastAPI()
-        app.include_router(router)
+        app, _ = self.authorized_app(student)
 
         with (
             patch.dict(

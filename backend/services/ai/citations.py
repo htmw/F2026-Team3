@@ -77,11 +77,11 @@ def resolve(text: str, registry: Registry) -> tuple[str, list[dict]]:
 
 def outdated(db: Session, citations: list[dict]) -> list[dict]:
     """Adds `outdated` (a newer version of the document is current) to saved citations; one query."""
-    ids = {c["document_id"] for c in citations}
+    ids = {c["document_id"] for c in citations if "document_id" in c}
     if not ids:
         return citations
     current = dict(db.query(KnowledgeDocument.id, KnowledgeVersion.version)
                    .join(KnowledgeVersion, KnowledgeVersion.id == KnowledgeDocument.current_version_id)
                    .filter(KnowledgeDocument.id.in_(ids)).all())
-    return [{**c, "outdated": c.get("version") is not None and current.get(c["document_id"], c["version"]) > c["version"]}
+    return [c if "document_id" not in c else {**c, "outdated": c.get("version") is not None and current.get(c["document_id"], c["version"]) > c["version"]}
             for c in citations]

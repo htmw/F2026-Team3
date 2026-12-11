@@ -1,6 +1,6 @@
 from typing import Literal
 
-from pydantic import EmailStr, Field, StringConstraints
+from pydantic import EmailStr, Field, StringConstraints, field_validator
 from typing_extensions import Annotated
 
 from schemas.base import ApiModel
@@ -12,6 +12,19 @@ class LoginIn(ApiModel):
     email: EmailStr
     password: Annotated[str, StringConstraints(min_length=1, max_length=200)]
     remember: bool = False
+
+    @field_validator("email", mode="wrap")
+    @classmethod
+    def demo_fixture_email(cls, value, handler):
+        # Reserved non-deliverable addresses identify the fixed synthetic population.
+        # This is a demo-only input exception; authentication and passwords are unchanged.
+        from core.config import settings
+        if settings.DEMO_MODE and isinstance(value, str) and len(value.strip()) <= 254:
+            local, separator, domain = value.strip().rpartition("@")
+            if separator and domain.lower() == "example.invalid":
+                normalized = handler(local + "@example.com")
+                return normalized.rpartition("@")[0] + "@example.invalid"
+        return handler(value)
 
 
 class SignupIn(ApiModel):

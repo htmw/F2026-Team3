@@ -3,6 +3,8 @@ limit, the blocked-topic guard, retrieval of approved passages, the Claude or Ge
 rules engine as fallback, plan validation, citation checks, the grounding rule, and saving both messages.
 test_answer() is the admin test box (spec 34): the same answer path with unsaved settings, storing nothing."""
 import logging
+import os
+import re
 
 import anthropic
 import httpx
@@ -29,6 +31,12 @@ NOT_FOUND_ACTIONS = {
 AUTO_FLAG = "No approved source for a policy question"
 KNOWLEDGE_LABEL = "Knowledge base"
 
+def _fallback_answer(db, student, text, ctx):
+    if retrieval.is_policy_question(text) and not (ctx.get("rag") or {}).get("registry"):
+        return {"kind": "answer", "text": "I couldn't verify an approved source that answers that policy question. Please check with your advisor.", "payload": {"sources": []}}
+    return rules_engine.answer(db, student, text, ctx)
+
+
 def _engine_answer(db: Session, student: Student, label: str, text: str, ctx: dict, history: list) -> dict:
     name = ctx["engine"]
     engine = ENGINES.get(name)
@@ -38,13 +46,13 @@ def _engine_answer(db: Session, student: Student, label: str, text: str, ctx: di
             if result is not None:
                 return {**result, "engine": name}
             log.warning("%s declined or gave no answer for %s; using the rules engine", name, label)
-        except (anthropic.APITimeoutError, httpx.TimeoutException):
+        except (TimeoutError, anthropic.APITimeoutError, httpx.TimeoutException):
             log.warning("%s timed out for %s; using the rules engine", name, label)
-            result = rules_engine.answer(db, student, text, ctx)
+            result = _fallback_answer(db, student, text, ctx)
             return {**result, "text": f"{result['text']}\n\n{SLOW_NOTE}", "engine": "Rules"}
         except Exception:
             log.exception("%s engine failed for %s; using the rules engine", name, label)
-    return {**rules_engine.answer(db, student, text, ctx), "engine": "Rules"}
+    return {**_fallback_answer(db, student, text, ctx), "engine": "Rules"}
 
 
 def _clean_payload(db: Session, payload: dict | None) -> dict:
@@ -61,10 +69,10 @@ def _ground(text: str, result: dict, payload: dict, ctx: dict) -> tuple[dict, di
     """Strict mode: a policy question answered without a citation and without any data tool becomes a hand-off
     (flagged for the admins); flexible mode keeps it and marks it ungrounded."""
     data_sources = [s for s in payload.get("sources", []) if s != KNOWLEDGE_LABEL]
-    if (result.get("kind", "answer") != "answer" or payload.get("citations") or data_sources
+    if (result.get("kind", "answer") != "answer" or payload.get("citations")
             or not retrieval.is_policy_question(text)):
         return result, payload
-    if ctx["settings"]["grounding"]["mode"] == "flexible" and ctx["sources"].get("knowledge"):
+    if ctx["settings"].get("grounding", {}).get("mode", "strict") == "flexible" and ctx["sources"].get("knowledge"):
         return result, {**payload, "ungrounded": True}
     role = ctx.get("role", "student")
     handoff = {**result, "kind": "handoff", "text": NOT_FOUND, "autoflag": True}
@@ -85,9 +93,27 @@ def _answer(db: Session, student: Student | None, text: str, ctx: dict, history:
         audience = retrieval.audience_for(ctx.get("role", "student"))
         registry = retrieval.prefetch(db, text, history, audience, ctx["settings"]["grounding"]["passages"])
         ctx["rag"] = {"registry": registry, "audience": audience, "block": retrieval.format_sources(registry)}
+    legacy_policy = (not ctx["sources"].get("knowledge") and os.getenv("ACADMATE_AI_GUIDANCE_ENABLED", "").lower() == "true"
+                     and re.search(r"\b(polic(?:y|ies)|handbook|regulations?|university rules?)\b", text, re.I))
+    if legacy_policy:
+        from services.approved_guidance import search as legacy_search
+        if not legacy_search(db, text):
+            return {"engine": "Rules", "kind": "answer", "text": "I don't have current approved guidance for that policy question. Please check with your advisor.", "payload": {"sources": []}}
     result = _engine_answer(db, student, label, text, ctx, history)
+    if legacy_policy and result.get("engine") != "Rules":
+        current = {row["id"]: row for row in legacy_search(db, text)}
+        refs = (result.get("payload") or {}).get("citations", [])
+        if not refs or any(current.get(row.get("id")) != row for row in refs):
+            result = {**_fallback_answer(db, student, text, ctx), "engine": "Rules"}
     payload = _clean_payload(db, result.get("payload"))
     if registry is not None:
+        # Recheck after provider execution; dropped sources retain their original numbers.
+        from services.knowledge.search import passage_for
+        role = ctx.get("role", "student")
+        for n, hit in enumerate(registry.items, start=1):
+            current = passage_for(db, hit["chunk_id"], role)
+            if not current or current["current_version"] != hit.get("version") or current["content"] != hit["content"]:
+                registry.invalid.add(n)
         result["text"], cited = citations.resolve(result["text"], registry)
         if cited:
             payload["citations"] = cited
@@ -96,7 +122,7 @@ def _answer(db: Session, student: Student | None, text: str, ctx: dict, history:
     result, payload = _ground(text, result, payload, ctx)
     if test and registry is not None:
         payload["retrieved"] = [{"n": n, "title": hit["title"], "heading": hit.get("heading"), "score": hit["score"]}
-                                for n, hit in enumerate(registry.items, start=1)]
+                                for n, hit in enumerate(registry.items, start=1) if n not in registry.invalid]
     return {**result, "payload": payload}
 
 

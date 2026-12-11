@@ -51,12 +51,12 @@ function ContextPanel({ context, advisees, studentId, setStudentId, active }) {
           {context.knowledge.on && (
             <div className="flex flex-col gap-0.5">
               <dt className="text-xs font-semibold text-muted">University documents</dt>
-              <dd className="m-0 text-sm">{context.knowledge.documents} approved documents, including advisor-only guides</dd>
+              <dd className="m-0 text-sm">{context.knowledge.documents ? `${context.knowledge.documents} approved documents available for citations` : 'No approved documents available'}</dd>
             </div>
           )}
           <div className="flex flex-col gap-0.5">
             <dt className="text-xs font-semibold text-muted">Answers</dt>
-            <dd className="m-0 text-sm">{context.engine === 'Rules' ? 'Rule-based, quoting the documents' : `${context.engine} (AI), citing the documents`}</dd>
+            <dd className="m-0 text-sm">{context.engine === 'Rules' ? 'Rule-based academic guidance' : `${context.engine} (AI) with approved sources when available`}</dd>
           </div>
         </dl>
       </Card>

@@ -1,3 +1,4 @@
+from test_submission_imports import restore_import_integration_state  # noqa: F401; isolate attendance import status
 """Early alerts (spec 41): the rules, the alert lifecycle, notifications, the advisor API, settings and the
 attendance import. Tests that change data use a throwaway advisor with throwaway advisees, so the seeded caseloads
 stay as other tests expect."""

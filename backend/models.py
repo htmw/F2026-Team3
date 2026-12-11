@@ -403,6 +403,13 @@ class AcademicIntervention(Base):
         onupdate=now,
     )
 
+    # Additive Sprint 3 fields; apply the reviewed migration before deployment.
+    outcome = Column(Text, nullable=True)
+    closed_at = Column(DateTime(timezone=True), nullable=True)
+    reminded_due_date = Column(Date, nullable=True)
+    reminded_at = Column(DateTime(timezone=True), nullable=True)
+    reminded_advisor_id = Column(Integer, ForeignKey("advisors.advisor_id", ondelete="SET NULL"), nullable=True)
+
 class UserPreference(Base):
     """A user's preferences as JSON; services/preferences.py applies the defaults (spec 17 owns the screen)."""
     __tablename__ = "user_preferences"

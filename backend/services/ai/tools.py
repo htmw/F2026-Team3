@@ -69,9 +69,10 @@ def instructions(ctx: dict) -> list[str]:
     """The system prompt for the asker's role, the RAG rules when the knowledge base is on, then the reply style.
     Every part is one of a few fixed strings, so the prefix stays cacheable."""
     advisor = ctx.get("role") == "advisor"
-    parts = [ADVISOR_PROMPT if advisor else SYSTEM_PROMPT]
-    if ctx["sources"].get("knowledge"):
-        parts.append(RAG_RULES + "\n" + GROUNDING.get(ctx["settings"]["grounding"]["mode"], GROUNDING["strict"]))
+    from services.ai.advisor_tools import SYSTEM_PROMPT as student_prompt
+    parts = [ADVISOR_PROMPT if advisor else student_prompt]
+    if ctx.get("sources", {}).get("knowledge"):
+        parts.append(RAG_RULES + "\n" + GROUNDING.get(ctx["settings"].get("grounding", {}).get("mode", "strict"), GROUNDING["strict"]))
         if advisor:
             parts.append(ADVISOR_GUIDANCE)
     parts.append(STYLE.get(ctx["settings"]["style"], STYLE["Balanced"]))
@@ -102,11 +103,14 @@ def _dump(value) -> str:
 class Toolbox:
     functions: list[Callable[..., str]] = field(default_factory=list)
     used: list[str] = field(default_factory=list)  # source labels of the tools the model called, in call order
-    proposal: dict = field(default_factory=dict)  # filled by propose_plan
+    proposal: dict = field(default_factory=dict)
+    citations: dict = field(default_factory=dict)  # filled by propose_plan
 
     def payload(self) -> dict:
         """The reply's sources, plus the proposed plan when the model called propose_plan."""
         payload = {"sources": self.used}
+        if self.citations:
+            payload["citations"] = list(self.citations.values())
         if self.proposal.get("rows"):
             payload.update(planTerm=self.proposal["term"], plan=self.proposal["rows"], follow=self.proposal["notes"],
                            actions=ACTIONS)
@@ -271,3 +275,29 @@ def build(db: Session, student: Student | None, ctx: dict) -> Toolbox:
     if student is not None and ctx.get("role", "student") == "student":
         box.functions.append(propose_plan)
     return box
+
+
+_team_build = build
+
+
+def build(db, student, ctx):
+    """Combine role-scoped versioned retrieval with the validated student tools."""
+    box = _team_build(db, student, ctx)
+    if student is None:
+        if not ctx["sources"].get("catalog", False):
+            box.functions = [f for f in box.functions if f.__name__ != "search_catalog"]
+        return box
+    from services.ai.advisor_tools import build_tools as student_build
+    functions, used, proposal, citations = student_build(db, student, ctx)
+    if ctx.get("role") == "advisor":
+        functions = [f for f in functions if f.__name__ != "propose_plan"]
+    knowledge_tools = [f for f in box.functions if f.__name__ == "search_knowledge_base"]
+    insertion = next((i for i, f in enumerate(functions) if f.__name__ == "propose_plan"), len(functions))
+    functions[insertion:insertion] = knowledge_tools
+    box.functions, box.used, box.proposal, box.citations = functions, used, proposal, citations
+    return box
+
+
+def build_tools(db, student, ctx):
+    box = build(db, student, ctx)
+    return box.functions, box.used, box.proposal, box.citations

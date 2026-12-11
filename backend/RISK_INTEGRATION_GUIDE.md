@@ -1,212 +1,38 @@
-# AcadMate Academic Risk MVP — Main Backend Integration Guide
+# Academic risk integration - current architecture
 
-## 1. Integration Status
+Updated December 10, 2026. This document describes the Sprint 3 worktree; older Sprint 2 setup notes describe historical experiments.
 
-The database-backed Academic Risk MVP has been integrated into the
-Main FastAPI application as an additive research-only feature.
+## Application database and permissions
 
-Integration commits:
-- Phase 1: 0df4528 — ML research foundation and prediction API
-- Phase 2: f0f6e54 — Database-driven Academic Risk MVP API
+The main FastAPI application registers `risk_mvp.router`. Its HTTP routes use `database.SessionLocal`, backed by the same configured `DATABASE_URL` as the student/advisor application. They do not select a second database through `ACADMATE_RISK_DATABASE_URL`.
 
-The existing Student and Advisor APIs remain registered.
+Risk reads open a separate **read-only REPEATABLE READ transaction** on that application database. Assigned-advisor authorization and feature extraction share that snapshot. Students, administrators acting as administrators, foreign advisors, expired sessions and inactive accounts do not gain access to the advisor risk routes. Existing academic APIs remain registered.
 
-This integration has been validated locally using synthetic data.
-It is not a production deployment or an institutionally validated
-academic risk prediction system.
+The `risk_*` sidecar tables must already exist in the target application database through a reviewed deployment process. Importing or starting FastAPI and requesting predictions do not create them. The additive schema proposal is `migrations/proposed/001_risk_mvp.sql`; support outcome/reminder additions are in `002_support_followup.sql`. Review target compatibility and backup/restore before applying either. Nothing in this guide authorizes changes to Neon.
 
-## 2. Architecture
+`risk_mvp/database.py` and `ACADMATE_RISK_DATABASE_URL` remain for standalone, explicitly named loopback test/demo utilities and opt-in tests. They are **not** the HTTP router's application database selector. Do not use the historical bootstrap as an application upgrade or fresh-install migration.
 
-The Main FastAPI application contains two distinct data workflows:
+## Runtime and artifacts
 
-- Existing Student/Advisor APIs use the Main application database.
-- Database-driven Research Risk APIs use a separate, disposable,
-  loopback-only PostgreSQL research database.
+Install `backend/requirements-research-demo.txt` from a suitable Python environment; it includes backend and ML requirements. Follow `ML_ARTIFACT_SETUP.md` and `tools/provision_ml_artifacts.py` for the exact verified frozen logistic-regression and sigmoid artifacts. No trained binaries belong in Git. Verify the bundle/source/artifact hashes before any deserialization; never change expected hashes merely to make loading succeed.
 
-The Risk MVP is implemented under:
+```powershell
+.\.venv\Scripts\python.exe -m pip install -r backend/requirements-research-demo.txt
+.\.venv\Scripts\python.exe tools/provision_ml_artifacts.py verify --smoke
+$env:PYTHONPATH = "$PWD/backend;$PWD/ml/src"
+.\.venv\Scripts\python.exe -m uvicorn main:app --app-dir backend --host 127.0.0.1 --port 8011
+```
 
-    backend/risk_mvp/
+Keep `DATABASE_URL`, Gemini credentials and other secrets only in the ignored backend `.env`. Enable the database demonstration with `ACADMATE_RISK_MVP_ENABLED=true` only in an intended environment. `ACADMATE_RESEARCH_DEMO_ENABLED=true` separately enables the preserved fixed-fixture regression endpoint. Do not expose a deployment merely by changing local feature flags.
 
-Its HTTP router is registered in:
+## Data and prediction contract
 
-    backend/main.py
+The database flow is enrollment -> dated offering/history -> versioned assessment schedule/submissions and timestamped activity -> explicit source coverage -> as-of features -> unchanged frozen model/calibration -> API explanation -> advisor review. Later source availability is excluded from earlier cutoffs. Missing coverage is not replaced with zero. Grades are descriptive evidence and not features of the frozen 16-feature model; attendance is not a frozen input.
 
-The Risk MVP must not modify or initialize the team's shared Neon
-database.
+Admin CSV/Excel ingestion is documented in `IMPORT_ACCEPTANCE.md`, `SUBMISSION_IMPORTS.md`, `LMS_SOURCE_IMPORTS.md` and `ASSESSMENT_SCHEDULE_IMPORTS.md`. Upload success alone does not establish complete coverage. Synthetic workflow checks do not establish institutional predictive accuracy. No retraining occurs during imports or prediction requests.
 
-## 3. Python Dependencies
+## Release checks
 
-Install the Main Backend and ML dependencies from the repository root:
+`tools/run_sprint3_regression.py` creates a new guarded application test database. `tools/run_risk_release_checks.py` creates a different guarded clone of the existing local canonical demonstration, verifies source fingerprints, advances only clone sequences when imported explicit IDs have left them behind, and runs opt-in risk database suites. It does not reuse or modify the clean demo's academic records. This local helper is machine-specific; it is not a deployment/bootstrap installer.
 
-    python -m pip install -r backend/requirements.txt
-    python -m pip install -r ml/requirements.txt
-
-Use the Python interpreter associated with the project's virtual
-environment.
-
-The local integration was tested with the installed Main Backend
-dependencies and the frozen research ML environment.
-
-Dependency verification:
-
-    python -m pip check
-
-A clean-environment deployment has not yet been validated.
-
-## 4. Environment Configuration
-
-Main Backend:
-
-    DATABASE_URL=<main application database URL>
-
-Optional dedicated test database:
-
-    TEST_DATABASE_URL=<dedicated disposable test database URL>
-
-Research Risk MVP:
-
-    ACADMATE_RISK_DATABASE_URL=<local research database URL>
-    ACADMATE_RISK_MVP_ENABLED=false
-
-The Risk MVP feature flag is disabled by default. Set it to true
-only for controlled local research testing.
-
-The Risk database connector accepts only loopback hosts
-(127.0.0.1 or localhost) and database names beginning with
-acadmate_risk_demo.
-
-The locally verified research database used:
-
-    Host: 127.0.0.1
-    Port: 55439
-    Database: acadmate_risk_demo_sprint2
-
-This local setup is an example, not a required database location
-for every team member.
-
-Do not connect this research workflow to shared Neon or live
-institutional data.
-
-## 5. Frozen ML Model Artifacts
-
-The inference service requires these files:
-
-    ml/outputs/baselines-v1/logistic_regression.joblib
-    ml/outputs/calibration-v1/calibration_maps.joblib
-
-Expected SHA-256 digests:
-
-    logistic_regression.joblib
-    93cab4b90d3fc755b087be6343673b47ec3b163f4d4a8d3aace93e356fcb0020
-
-    calibration_maps.joblib
-    d9ef14cad9c5d0cc8731e68b02633bb831ebed7a8ba6bb255bef2513f7be88e7
-
-These artifacts are excluded from Git by ml/.gitignore.
-
-They must be supplied separately through a trusted team-approved
-artifact handoff and verified against:
-
-    ml/configs/FINAL_EXPERIMENT_V1.json
-
-Do not automatically retrain or replace the frozen artifacts.
-
-Loading serialized model files from untrusted sources is unsafe.
-Only load files from the verified handoff.
-
-## 6. API Endpoints
-
-The following routes are registered in the Main FastAPI application:
-
-GET /api/v1/research/database/students
-
-GET /api/v1/research/database/students/{student_id}/insights
-
-GET /api/v1/research/database/enrollments/{enrollment_id}/risk-assessment
-
-Example assessment request:
-
-    GET /api/v1/research/database/enrollments/20024/risk-assessment?cutoff=2027-02-08T23:59:59.999999Z
-
-The cutoff must be timezone-aware and represent the end of a
-UTC day.
-
-Possible outcomes include:
-
-- 200: Scored or explicitly unavailable research assessment.
-- 404: Unknown student or enrollment.
-- 422: Invalid path parameter or cutoff.
-- 503: Disabled research demo or unavailable dependencies.
-
-Main application error handlers may produce the common AcadMate
-error envelope rather than FastAPI's default detail field.
-
-The existing fixture-based research prediction endpoint is retained:
-
-    GET /api/v1/research/enrollments/{enrollment_id}/risk-prediction
-
-## 7. Local Verification
-
-Completed integration checks:
-
-- Main OpenAPI registration: 105 paths, including three new
-  database-backed Risk API routes.
-- Feature flag disabled by default: HTTP 503 as expected.
-- Main ORM and Research PostgreSQL schema compatibility: verified.
-- Main application HTTP integration: HTTP 200.
-- Enrollment 20024 frozen research probability:
-  0.2169211773909568.
-- Phase 1 Research API tests: 5 passed, 1 skipped.
-- Risk schema compatibility tests: 4 passed, 1 skipped.
-- Existing Student/Advisor regression tests: 22 passed.
-- Python package dependency check: passed.
-- Frozen model file hashes: verified.
-
-Example safe test commands, from the repository root:
-
-    python -m pytest backend/tests/test_research_predictions.py --noconftest -q
-
-    python -m pytest backend/tests/test_risk_schema_compatibility.py --noconftest -q
-
-Set PYTHONPATH to include backend and ml/src before running
-these tests. Main application imports also require DATABASE_URL.
-
-For the schema compatibility suite, keep RUN_RISK_DB_TESTS=false
-unless explicitly performing the isolated PostgreSQL tests.
-
-IMPORTANT: The general backend/tests/conftest.py fixture executes
-SQLAlchemy drop_all(), create_all(), and seed() against the configured
-test database. Do not run database-backed regression tests until
-TEST_DATABASE_URL has been verified to point to a dedicated,
-disposable local test database.
-
-Never point destructive tests at shared Neon or the Research Demo
-database.
-
-## 8. Current Limitations and Remaining Work
-
-- Results are derived from synthetic research data.
-- Predictive validity on institutional student data is unproven.
-- The Research Risk API is not yet an authenticated production feature.
-- Advisor authorization and assigned-student access require review.
-- The Risk MVP React advisor page has not been integrated into
-  the Main frontend as part of this backend integration.
-- Proposed shared database migrations have not been applied.
-  Datta must review the eventual shared schema before changes.
-- Frozen model files are not included in Git.
-- The disposable research database is not included in Git.
-- Clean-checkout setup and artifact provisioning still require
-  a documented team handoff and validation.
-
-Keep the feature disabled outside controlled local research demos.
-
-## 9. References
-
-Original research documentation in Tafa's Risk Review:
-
-- backend/RISK_MVP.md
-- backend/RISK_QUERY_COMPATIBILITY.md
-- backend/risk_mvp/API_CONTRACT.md
-
-This guide describes the verified Main Backend integration and
-does not replace the detailed research methodology or API contract.
+See `FINAL_READINESS.md` for current pass evidence and remaining release gates. A passing local suite or successful artifact smoke does not alone establish complete deployment, updated teammate-branch compatibility, external delivery or user acceptance.

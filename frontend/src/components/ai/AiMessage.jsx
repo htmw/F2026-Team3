@@ -77,10 +77,11 @@ export default function AiMessage({ message, time, onRate, onReport }) {
             ))}
           </div>
         )}
+        {citations.some(source => source.id) && <details className="rounded-xl bg-surface-sunk p-3 text-xs text-muted"><summary>Source excerpts</summary>{citations.filter(source => source.id).map(source => <blockquote key={source.id} className="mx-0 mt-3 whitespace-pre-wrap"><strong>{source.title} ({source.version})</strong><p>{source.quote}</p></blockquote>)}</details>}
         {citations.length > 0 && (
           <div className="flex flex-wrap items-center gap-2 text-xs text-muted">
             <span>Sources</span>
-            {citations.map((citation) => <CitationChip key={citation.n} citation={citation} onOpen={setSource} />)}
+            {citations.filter(citation => citation.n != null).map((citation) => <CitationChip key={citation.n} citation={citation} onOpen={setSource} />)}
           </div>
         )}
         <div className="flex flex-wrap items-center gap-2 text-xs text-muted">

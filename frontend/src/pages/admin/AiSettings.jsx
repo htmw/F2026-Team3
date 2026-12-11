@@ -1,6 +1,7 @@
 import { useState } from 'react'
 import PageHeader from '../../components/layout/PageHeader.jsx'
 import AiMessage from '../../components/ai/AiMessage.jsx'
+import GuidanceSources from '../../components/ai/GuidanceSources.jsx'
 import FlaggedAnswers from '../../components/ai/FlaggedAnswers.jsx'
 import Button from '../../components/ui/Button.jsx'
 import Card, { CardHeader } from '../../components/ui/Card.jsx'
@@ -263,6 +264,7 @@ export default function AdminAiSettings() {
         </Card>
 
         <TestBox settings={current} />
+        <GuidanceSources />
         <FlaggedAnswers />
       </div>
     </>

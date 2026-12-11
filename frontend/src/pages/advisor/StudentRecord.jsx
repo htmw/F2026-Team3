@@ -1,5 +1,6 @@
+import { SUPPORT_STATUS } from '../../lib/support.js'
 import { useState } from 'react'
-import { useParams } from 'react-router-dom'
+import { useParams, useSearchParams } from 'react-router-dom'
 import PageHeader from '../../components/layout/PageHeader.jsx'
 import AlertList from '../../components/advisor/AlertList.jsx'
 import RequirementBars from '../../components/academics/RequirementBars.jsx'
@@ -24,11 +25,15 @@ const STATUS_LABEL = { pending: 'Waiting for you', approved: 'Approved', changes
 const MAX_COMMENT = 1000 // matches schemas/advisor.Comment
 const MAX_NOTE = 1000
 
-const coursesPhrase = (n) => (n === 1 ? 'the course' : n === 2 ? 'both courses' : `all ${n} courses`)
 
 // Advisor → student record (spec 22): summary, plan review, degree progress, meetings, private notes and shared activity.
 export default function AdvisorStudentRecord() {
   const { studentId } = useParams()
+  const [params] = useSearchParams()
+  const selectedConcern = params.has('concern') ? {
+    kind: params.get('concern'), enrollmentId: Number(params.get('enrollment')),
+    cutoff: params.get('cutoff'),
+  } : null
   const { user: me } = useAuth()
   const { data, error, reload } = useApi(`/advisor/advisees/${studentId}`)
 
@@ -87,8 +92,9 @@ export default function AdvisorStudentRecord() {
           <MeetingsList meetings={data.meetings} />
 
           <Interventions
-            key={`interventions-${student.id}`}
+            key={`interventions-${student.id}-${params.toString()}`}
             studentId={student.id}
+            selectedConcern={selectedConcern}
           />
 
           <PrivateNotes
@@ -176,7 +182,6 @@ function PlanReview({ review, plannedTerm, firstName, onChanged }) {
   }
   const undo = () => send('reopen', 'pending')
 
-  const opens = review.registrationOpens ? `when registration opens ${review.registrationOpens}` : 'when registration opens'
 
   return (
     <Card as="section" aria-labelledby="plan-review-title" className="gap-5">
@@ -230,7 +235,7 @@ function PlanReview({ review, plannedTerm, firstName, onChanged }) {
             <strong>{review.status === 'approved' ? 'Plan approved' : 'Changes requested'}</strong>
             <span>
               {review.status === 'approved'
-                ? `${firstName} can register for ${coursesPhrase(review.plan.length)} ${opens}.`
+                ? `${firstName} can see your approval. Course availability and registration still need confirmation.`
                 : `${firstName} will see your request in Acadmate and can revise the plan.`}
             </span>
             {review.comment && <span>Your comment: “{review.comment}”</span>}
@@ -264,8 +269,8 @@ function MeetingsList({ meetings }) {
   )
 }
 
-function Interventions({ studentId }) {
-  const { data, error, reload } = useApi(
+export function Interventions({ studentId, selectedConcern = null }) {
+  const { data, error, loading, reload } = useApi(
     `/advisor/advisees/${studentId}/interventions`
   )
 
@@ -274,9 +279,35 @@ function Interventions({ studentId }) {
   const [dueDate, setDueDate] = useState('')
   const [saving, setSaving] = useState(false)
   const [actionError, setActionError] = useState(null)
+  const [updatingId, setUpdatingId] = useState(null)
+  const [closingId, setClosingId] = useState(null)
+  const [outcome, setOutcome] = useState('')
+  const [drafting, setDrafting] = useState(false)
+  const [aiDraft, setAiDraft] = useState(null)
+  const [reviewing, setReviewing] = useState(false)
 
-  const createIntervention = async (event) => {
-    event.preventDefault()
+  const prepareDraft = async () => {
+    if (drafting || saving || title.trim() || description.trim()) return
+    setDrafting(true)
+    setActionError(null)
+    try {
+      const draft = await api(`/advisor/advisees/${studentId}/interventions/draft`, { method: 'POST', ...(selectedConcern ? { body: { concern: selectedConcern } } : {}) })
+      setAiDraft(draft)
+      setTitle(draft.title)
+      setDescription(draft.description)
+    } catch (err) {
+      setActionError(errorText(err))
+    } finally { setDrafting(false) }
+  }
+  const discardDraft = () => {
+    setAiDraft(null); setReviewing(false); setTitle(''); setDescription(''); setDueDate(''); setActionError(null)
+  }
+
+
+  const createIntervention = async (event, confirmed = false) => {
+    event?.preventDefault()
+    if (saving || drafting) return
+    if (aiDraft && !confirmed) { setReviewing(true); return }
 
     if (!title.trim()) return
 
@@ -299,7 +330,11 @@ function Interventions({ studentId }) {
       setTitle('')
       setDescription('')
       setDueDate('')
+      setAiDraft(null)
+      setReviewing(false)
 
+      setClosingId(null)
+      setOutcome('')
       await reload()
     } catch (err) {
       setActionError(errorText(err))
@@ -308,7 +343,9 @@ function Interventions({ studentId }) {
     }
   }
 
-  const updateStatus = async (intervention, status) => {
+  const updateStatus = async (intervention, status, outcomeText = '') => {
+    if (updatingId !== null) return
+    setUpdatingId(intervention.id)
     setActionError(null)
 
     try {
@@ -316,21 +353,25 @@ function Interventions({ studentId }) {
         `/advisor/interventions/${intervention.id}`,
         {
           method: 'PATCH',
-          body: { status },
+          body: { status, ...(status === 'done' ? { outcome: outcomeText.trim() } : {}) },
         }
       )
 
+      setClosingId(null)
+      setOutcome('')
       await reload()
     } catch (err) {
       setActionError(errorText(err))
+    } finally {
+      setUpdatingId(null)
     }
   }
 
   if (!data && !error) {
     return (
-      <Card as="section" aria-label="Academic interventions">
-        <CardHeader title="Academic interventions" />
-        <Loading label="Loading interventions…" />
+      <Card as="section" aria-label="Support actions">
+        <CardHeader title="Support actions" />
+        <Loading label="Loading support actions…" />
       </Card>
     )
   }
@@ -340,12 +381,13 @@ function Interventions({ studentId }) {
   return (
     <Card
       as="section"
-      aria-label="Academic interventions"
+      aria-label="Support actions"
       className="gap-4"
     >
       <CardHeader
-        title="Academic interventions"
-        subtitle="Support actions and follow-up progress."
+        title="Support actions"
+        subtitle="Shared with the student. Record progress here after following up."
+        action={<Button variant="secondary" size="sm" onClick={reload} disabled={loading}>Refresh</Button>}
       />
 
       {error && (
@@ -354,8 +396,8 @@ function Interventions({ studentId }) {
         </Notice>
       )}
 
-      {rows.length === 0 ? (
-        <Empty>No interventions yet.</Empty>
+      {error ? null : rows.length === 0 ? (
+        <Empty>No support actions yet.</Empty>
       ) : (
         <ul className="m-0 flex list-none flex-col p-0">
           {rows.map((intervention) => {
@@ -366,11 +408,7 @@ function Interventions({ studentId }) {
                   ? 'done'
                   : null
 
-            const statusLabel = {
-              open: 'Open',
-              in_progress: 'In progress',
-              done: 'Done',
-            }[intervention.status]
+            const status = SUPPORT_STATUS[intervention.status]
 
             return (
               <li
@@ -397,30 +435,42 @@ function Interventions({ studentId }) {
                   </div>
 
                   <Pill
-                    tone={
-                      intervention.status === 'done'
-                        ? 'teal'
-                        : intervention.status === 'in_progress'
-                          ? 'amber'
-                          : 'gray'
-                    }
+                    tone={status?.tone ?? 'gray'}
                   >
-                    {statusLabel}
+                    {status?.label ?? 'Status unavailable'}
                   </Pill>
                 </div>
 
+                {intervention.outcome && (
+                  <p className="m-0 whitespace-pre-wrap text-sm text-muted"><strong>Outcome:</strong> {intervention.outcome}</p>
+                )}
+                {closingId === intervention.id && (
+                  <form className="flex flex-col gap-3 rounded-xl bg-surface-sunk p-3"
+                    onSubmit={event => { event.preventDefault(); updateStatus(intervention, 'done', outcome) }}>
+                    <Field id={`support-outcome-${intervention.id}`} label="What happened? (visible to the student)">
+                      <Textarea id={`support-outcome-${intervention.id}`} rows={3} value={outcome} maxLength={2000}
+                        placeholder="Record what was completed, what you learned, and any next step."
+                        onChange={event => setOutcome(event.target.value)} required />
+                    </Field>
+                    <div className="flex flex-wrap gap-2">
+                      <Button type="submit" size="sm" disabled={!outcome.trim() || updatingId !== null}>Save outcome and complete</Button>
+                      <Button variant="secondary" size="sm" onClick={() => setClosingId(null)} disabled={updatingId !== null}>Cancel</Button>
+                    </div>
+                  </form>
+                )}
                 {nextStatus && (
                   <div>
                     <Button
                       variant="secondary"
                       size="sm"
+                      disabled={updatingId !== null || saving || loading}
                       onClick={() =>
-                        updateStatus(intervention, nextStatus)
+                        nextStatus === 'done' ? (setClosingId(intervention.id), setOutcome('')) : updateStatus(intervention, nextStatus)
                       }
                     >
-                      {nextStatus === 'in_progress'
-                        ? 'Start intervention'
-                        : 'Mark done'}
+                      {updatingId === intervention.id ? 'Saving…' : nextStatus === 'in_progress'
+                        ? 'Mark in progress'
+                        : 'Mark completed'}
                     </Button>
                   </div>
                 )}
@@ -434,12 +484,26 @@ function Interventions({ studentId }) {
         className="flex flex-col gap-3 border-t border-canvas pt-3"
         onSubmit={createIntervention}
       >
+        {selectedConcern && <Notice tone="indigo">
+          Selected concern: {{ engagement_decline: 'declining course activity', missed_submissions: 'missed submissions', insufficient_data: 'incomplete course data' }[selectedConcern.kind] ?? 'course evidence'}.
+          {' '}The course records will be checked again before drafting.
+        </Notice>}
+        <Button variant="secondary" size="sm" onClick={prepareDraft}
+          disabled={drafting || saving || loading || !!error || updatingId !== null || !!title.trim() || !!description.trim()}>
+          {drafting ? 'Preparing draft…' : 'Draft support action'}
+        </Button>
+        {aiDraft && <Notice tone="teal">
+          <strong>Review Gemini’s suggestion</strong>
+          <p className="my-1">{aiDraft.rationale}</p>
+          <span>Only you can see this draft. Edit the next steps before sharing them with the student.</span>
+        </Notice>}
         <Field
           id="intervention-title"
-          label="New intervention"
+          label="New support action"
         >
           <TextInput
             id="intervention-title"
+            disabled={drafting || saving}
             placeholder="Weekly advisor check-in"
             maxLength={200}
             value={title}
@@ -451,10 +515,11 @@ function Interventions({ studentId }) {
 
         <Field
           id="intervention-description"
-          label="Description"
+          label="Next steps (visible to the student)"
         >
           <Textarea
             id="intervention-description"
+            disabled={drafting || saving}
             rows={3}
             maxLength={2000}
             placeholder="Describe the support action…"
@@ -471,6 +536,7 @@ function Interventions({ studentId }) {
         >
           <TextInput
             id="intervention-due-date"
+            disabled={drafting || saving}
             type="date"
             value={dueDate}
             onChange={(event) =>
@@ -482,12 +548,29 @@ function Interventions({ studentId }) {
         <div>
           <Button
             type="submit"
-            disabled={saving || !title.trim()}
+            disabled={saving || drafting || updatingId !== null || loading || !!error || !title.trim()}
           >
-            {saving ? 'Adding…' : 'Add intervention'}
+            {saving ? 'Sharing…' : aiDraft ? 'Review and share' : 'Add support action'}
           </Button>
+          {aiDraft && <Button variant="secondary" onClick={discardDraft} disabled={saving || drafting}>Discard draft</Button>}
         </div>
       </form>
+
+      {reviewing && (
+        <section role="region" aria-label="Review support action" className="flex flex-col gap-3 rounded-xl border border-line p-3">
+          <strong>Review support action</strong>
+          <p className="m-0 text-sm">The student will see these next steps after you share them.</p>
+          <strong>{title}</strong>
+          <p className="m-0 whitespace-pre-wrap text-sm">{description}</p>
+          {dueDate && <span className="text-sm">Due {dueDate}</span>}
+          <div className="flex flex-wrap gap-2">
+            <Button size="sm" onClick={() => createIntervention(null, true)} disabled={saving || !title.trim()}>
+              {saving ? 'Sharing…' : 'Share support action'}
+            </Button>
+            <Button variant="secondary" size="sm" onClick={() => setReviewing(false)} disabled={saving}>Keep editing</Button>
+          </div>
+        </section>
+      )}
 
       {actionError && (
         <Notice tone="pink" role="alert">

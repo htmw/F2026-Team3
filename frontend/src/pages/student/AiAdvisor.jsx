@@ -14,7 +14,7 @@ function ContextPanel({ context }) {
     ['Data sources', context.sources.join(', ') || 'None — all turned off'],
     ['Answers', context.engine === 'Rules' ? 'Rule-based, from your records' : `${context.engine} (AI), checked against your records`],
   ]
-  if (context.knowledge?.on) rows.push(['University documents', `${context.knowledge.documents} approved documents; answers cite them`])
+  if (context.knowledge?.on) rows.push(['University documents', context.knowledge.documents ? `${context.knowledge.documents} approved documents available for citations` : 'No approved documents available'])
   return (
     <div className="flex min-w-0 flex-[1_1_240px] flex-col gap-4 self-start">
       <Card className="gap-3 p-5">

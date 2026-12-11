@@ -1,9 +1,9 @@
 import { useEffect, useState } from 'react'
+import { CourseReviewSummary } from '../../components/academics/CourseReviewSummary.jsx'
+import { ConcernActions } from '../../components/academics/ConcernActions.jsx'
 import {
   DEFAULT_CUTOFF,
   assessEnrollments,
-  formatChange,
-  formatProbability,
   requestJSON,
 } from '../../research/api.js'
 
@@ -80,33 +80,26 @@ export default function AcademicRisk() {
   return (
     <>
       <header>
-        <p className="text-sm font-semibold text-teal-700">
-          SPRINT 2 · SYNTHETIC DATA
-        </p>
-
         <h1 className="mt-2 text-3xl font-bold">
-          Academic risk research
+          Course review
         </h1>
 
         <p className="mt-2 text-slate-600">
-          Review academic evidence and course-level model estimates.
+          Understand what is happening in a course and choose a next step with your student.
         </p>
       </header>
 
       <aside className="rounded-xl border border-amber-300 bg-amber-50 p-4 text-sm text-amber-950">
-        Research demonstration only. Records and LMS events are synthetic.
-        OULAD estimates are not validated for AcadMate students and may
-        overestimate early risk. Brightspace is the intended source; no live
-        connection is used.
+        Demo data is used here. Assessments support advisor judgment and do not confirm a student outcome.
       </aside>
 
       <section className={card}>
         <div className="flex flex-wrap items-end gap-4">
           <label className="flex min-w-64 flex-col gap-2 font-medium">
-            Synthetic student
+            Student
 
             <select
-              aria-label="Synthetic student"
+              aria-label="Student"
               disabled={busy}
               value={studentId}
               onChange={(event) => setStudentId(event.target.value)}
@@ -128,10 +121,10 @@ export default function AcademicRisk() {
           </label>
 
           <label className="flex flex-col gap-2 font-medium">
-            Prediction cutoff (UTC)
+            Review date
 
             <input
-              aria-label="Prediction cutoff"
+              aria-label="Review date"
               type="date"
               disabled={busy}
               value={cutoff}
@@ -157,8 +150,7 @@ export default function AcademicRisk() {
         </div>
 
         <p className="mt-3 text-xs text-slate-500">
-          Simulated Spring 2027 calendar. Cutoff is end of the selected UTC
-          day, not today's date.
+          Uses records available by the end of the selected day (UTC).
         </p>
       </section>
 
@@ -219,9 +211,7 @@ export default function AcademicRisk() {
             </div>
 
             <p className="mt-4 text-xs text-slate-500">
-              Current academic snapshot, separate from prediction cutoff.{' '}
-              {summary.gpa_policy}. These are descriptive indicators, not
-              extra model inputs.
+              Current academic record. The course review uses the date selected above.
             </p>
           </section>
 
@@ -230,12 +220,12 @@ export default function AcademicRisk() {
             aria-live="polite"
           >
             <h2 className="text-xl font-bold">
-              Active enrollments ({summary.active_enrollments.length})
+              Current courses ({summary.active_enrollments.length})
             </h2>
 
             {!summary.active_enrollments.length && (
               <p>
-                No active enrollments recorded.
+                No current courses are recorded.
               </p>
             )}
 
@@ -254,144 +244,21 @@ export default function AcademicRisk() {
                       </h3>
 
                       <p className="text-sm text-slate-500">
-                        {enrollment.term} · Enrollment{' '}
-                        {enrollment.enrollment_id}
+                        {enrollment.term}
                       </p>
                     </div>
 
-                    <div className="text-right">
-                      <p className="text-sm text-slate-500">
-                        Research model estimate
-                      </p>
-
-                      <p className="text-2xl font-bold">
-                        {result
-                          ? formatProbability(
-                              result.research_risk_probability
-                            )
-                          : 'Not requested'}
-                      </p>
-                    </div>
                   </div>
 
+                  <CourseReviewSummary result={result} />
+                  {result && <ConcernActions studentId={studentId} enrollmentId={enrollment.enrollment_id} cutoff={result.cutoff} result={result} />}
                   {result && (
                     <>
-                      <p
-                        role={
-                          result.status === 'request_error'
-                            ? 'alert'
-                            : undefined
-                        }
-                        className="mt-3 text-sm"
-                      >
-                        {result.status === 'scored_research_demo'
-                          ? 'Estimated eventual failure or subsequent withdrawal; no automatic alert threshold.'
-                          : result.reason}
-                      </p>
-
-                      <p className="mt-2 text-xs text-slate-500">
-                        Course day {result.as_of_day ?? 'unknown'} ·{' '}
-                        {result.cutoff || 'No cutoff'} ·{' '}
-                        {result.model_version || 'No model version'}
-                      </p>
-
-                      <dl className="mt-4 grid grid-cols-2 gap-3 text-sm sm:grid-cols-4">
-                        {[
-                          [
-                            'Assessments due',
-                            result.evidence?.assessments_due,
-                          ],
-                          [
-                            'Submitted',
-                            result.evidence?.submissions,
-                          ],
-                          [
-                            'Overdue',
-                            result.evidence?.overdue_assignments,
-                          ],
-                          [
-                            'Active days (7d)',
-                            result.evidence?.active_days_7d,
-                          ],
-                          [
-                            'Interactions (7d)',
-                            result.evidence?.clicks_7d,
-                          ],
-                          [
-                            'Interactions (28d)',
-                            result.evidence?.clicks_28d,
-                          ],
-                          [
-                            'Change vs prior 7d',
-                            result.evidence?.engagement_change == null
-                              ? 'Unknown'
-                              : formatChange(
-                                  result.evidence.engagement_change
-                                ),
-                          ],
-                          [
-                            'Due work submitted',
-                            result.evidence?.assessment_completion_rate == null
-                              ? 'Unknown'
-                              : `${(
-                                  result.evidence.assessment_completion_rate *
-                                  100
-                                ).toFixed(0)}%`,
-                          ],
-                        ].map(([label, value]) => (
-                          <div key={label}>
-                            <dt className="text-slate-500">
-                              {label}
-                            </dt>
-
-                            <dd className="font-semibold">
-                              {value ?? 'Unknown'}
-                            </dd>
-                          </div>
-                        ))}
-                      </dl>
-
-                      {Array.isArray(result.top_factors) &&
-                        result.top_factors.length > 0 && (
-                          <section className="mt-5">
-                            <h4 className="text-sm font-bold text-slate-900">
-                              Top model factors
-                            </h4>
-
-                            <div className="mt-3 grid gap-3 sm:grid-cols-3">
-                              {result.top_factors.map((factor) => (
-                                <div
-                                  key={factor.feature}
-                                  className="rounded-xl border border-slate-200 bg-slate-50 p-3"
-                                >
-                                  <p className="text-sm font-semibold">
-                                    {factor.label}
-                                  </p>
-
-                                  <p className="mt-1 text-xs text-slate-500">
-                                    Value: {factor.value ?? 'Unknown'}
-                                  </p>
-
-                                  <p
-                                    className={`mt-2 text-xs font-semibold ${
-                                      factor.direction === 'increases risk'
-                                        ? 'text-red-700'
-                                        : 'text-teal-700'
-                                    }`}
-                                  >
-                                    {factor.direction}
-                                  </p>
-                                </div>
-                              ))}
-                            </div>
-                          </section>
-                        )}
-
                       {Array.isArray(result.recommendations) &&
                         result.recommendations.length > 0 && (
                           <section className="mt-5">
                             <h4 className="text-sm font-bold text-slate-900">
-                              Recommended actions
+                              What to discuss
                             </h4>
 
                             <div className="mt-3 flex flex-col gap-3">
@@ -402,17 +269,13 @@ export default function AcademicRisk() {
                                     className="rounded-xl border border-slate-200 p-4"
                                   >
                                     <p className="font-semibold">
-                                      {recommendation.title}
+                                      {recommendation.source_feature === 'advisor_support' ? 'Arrange a check-in' : recommendation.title}
                                     </p>
 
                                     <p className="mt-1 text-sm text-slate-600">
-                                      {recommendation.detail}
+                                      {recommendation.source_feature === 'advisor_support' ? 'Discuss the student progress and agree on practical next steps together.' : recommendation.detail}
                                     </p>
 
-                                    <p className="mt-2 text-xs font-semibold text-slate-500">
-                                      Suggested action:{' '}
-                                      {recommendation.action}
-                                    </p>
                                   </div>
                                 )
                               )}
@@ -420,53 +283,6 @@ export default function AcademicRisk() {
                           </section>
                         )}
 
-                      <details className="mt-4 text-sm">
-                        <summary className="cursor-pointer font-medium">
-                          Released scores (descriptive only)
-                        </summary>
-
-                        <ul className="mt-2 list-disc pl-5">
-                          {!Array.isArray(
-                            result.evidence?.released_scores
-                          ) ? (
-                            <li>
-                              Score data unavailable.
-                            </li>
-                          ) : result.evidence.released_scores.length ? (
-                            result.evidence.released_scores.map((score) => (
-                              <li key={score.assessment_id}>
-                                Assessment {score.assessment_id}:{' '}
-                                {score.score} / {score.max_score}
-                              </li>
-                            ))
-                          ) : (
-                            <li>
-                              No released scores available at this cutoff.
-                            </li>
-                          )}
-                        </ul>
-
-                        <p className="mt-2 text-xs text-slate-500">
-                          Assessment scores are not inputs to the frozen model.
-                        </p>
-                      </details>
-
-                      <p className="mt-3 text-xs text-slate-500">
-                        Coverage:{' '}
-                        {result.coverage &&
-                        Object.keys(result.coverage).length > 0
-                          ? Object.entries(result.coverage)
-                              .map(
-                                ([source, coverage]) =>
-                                  `${source}: ${
-                                    coverage.complete
-                                      ? 'complete'
-                                      : 'incomplete'
-                                  }`
-                              )
-                              .join(' · ')
-                          : 'Not supplied'}
-                      </p>
                     </>
                   )}
                 </article>

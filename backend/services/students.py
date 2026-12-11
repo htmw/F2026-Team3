@@ -1,4 +1,4 @@
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, load_only
 
 from core.deps import advisor_can_see
 from core.errors import not_found
@@ -25,6 +25,9 @@ def get_student_profile(db: Session, student_id: int):
 
     rows = (
         db.query(Enrollment, Course)
+        .options(load_only(Enrollment.enrollment_id, Enrollment.student_id, Enrollment.course_id,
+                           Enrollment.term, Enrollment.status, Enrollment.grade, Enrollment.grade_points),
+                 load_only(Course.course_id, Course.course_code, Course.course_name, Course.credits))
         .join(Course, Enrollment.course_id == Course.course_id)
         .filter(Enrollment.student_id == student_id)
         .order_by(Enrollment.enrollment_id)

@@ -54,7 +54,7 @@ def test_me_for_student(client):
         "expectedGraduation": "May 2027",
     }
     assert data["preferences"] == {
-        "notify": {"deadlines": True, "messages": True, "suggestions": True, "weeklySummary": False, "sms": False},
+        "notify": {"deadlines": True, "messages": True, "suggestions": True, "weeklySummary": False, "sms": False, "alerts": True},
         "reminderTiming": "2 days before",
         "ai": {"useGrades": True, "useSchedule": True, "dashboardSuggestions": True, "shareWithAdvisor": False},
         "aiStyle": "Concise", "targetGraduation": "May 2027", "classTime": "Evening",
@@ -119,7 +119,7 @@ def test_partial_preferences_merge_and_persist(client, restore_amara):
     response = client.patch(PREFS, json={"notify": {"sms": True}, "aiStyle": "Detailed"})
     assert response.status_code == 200
     prefs = response.json()["preferences"]
-    assert prefs["notify"] == {"deadlines": True, "messages": True, "suggestions": True, "weeklySummary": False, "sms": True}
+    assert prefs["notify"] == {"deadlines": True, "messages": True, "suggestions": True, "weeklySummary": False, "sms": True, "alerts": True}
     assert (prefs["aiStyle"], prefs["reminderTiming"], prefs["classTime"]) == ("Detailed", "2 days before", "Evening")
     assert client.get(ME).json()["preferences"] == prefs
     with SessionLocal() as db:

@@ -1,62 +1,83 @@
-"""Gemini engine for the AI advisor. It uses the same instructions and tools as the Claude engine
-(services.ai.tools); the google-genai SDK calls the tools itself (automatic function calling) and returns the final
-answer. Returns None on a blocked or empty answer; API errors propagate and services.ai.ask() falls back to the
-rules engine."""
-import logging
+"""Gemini adapter with bounded, validated server-side academic tools."""
+import inspect
+import json
+from functools import lru_cache
 
 from google import genai
 from google.genai import types
-from sqlalchemy.orm import Session
+from pydantic import ConfigDict, create_model
 
-from core.config import settings as env
-from models import Student
-from services.ai import tools as advisor_tools
+from core.config import settings
+from core.time import today
+from services.ai.tools import build_tools, SYSTEM_PROMPT, STYLE, Toolbox, instructions, question
 
-log = logging.getLogger(__name__)
-
-MAX_TOOL_ROUNDS = 8
-TIMEOUT_MS = 60_000  # google-genai takes the timeout in milliseconds
-
-_client: genai.Client | None = None
+MAX_TOOL_ROUNDS = 4
+MAX_TOOL_CALLS = 12
 
 
-def client() -> genai.Client:
-    """Created once; reads GEMINI_API_KEY."""
-    global _client
-    if _client is None:
-        _client = genai.Client(api_key=env.GEMINI_API_KEY, http_options=types.HttpOptions(timeout=TIMEOUT_MS))
-    return _client
+@lru_cache(maxsize=1)
+def client():
+    return genai.Client(api_key=settings.GEMINI_API_KEY,
+        http_options=types.HttpOptions(timeout=15000, retry_options=types.HttpRetryOptions(attempts=1)))
 
 
-def _content(role: str, text: str) -> types.Content:
-    return types.Content(role=role, parts=[types.Part.from_text(text=text)])
+def argument_model(tool):
+    fields = {name: (parameter.annotation, parameter.default if parameter.default is not inspect.Parameter.empty else ...)
+              for name, parameter in inspect.signature(tool).parameters.items()}
+    return create_model(tool.__name__ + 'Arguments', __config__=ConfigDict(extra='forbid'), **fields)
 
 
-def answer(db: Session, student: Student, text: str, ctx: dict, history: list) -> dict | None:
-    box = advisor_tools.build(db, student, ctx)
-
-    # Earlier messages in the thread. Gemini calls the assistant role "model".
-    past = [_content("model" if message.role == "assistant" else "user", message.text) for message in history]
-    while past and past[0].role != "user":
-        past.pop(0)
-
-    chat = client().chats.create(
-        model=env.GEMINI_MODEL,
-        history=past,
-        config=types.GenerateContentConfig(
-            system_instruction="\n\n".join(advisor_tools.instructions(ctx)),
-            tools=box.functions,
-            automatic_function_calling=types.AutomaticFunctionCallingConfig(maximum_remote_calls=MAX_TOOL_ROUNDS),
-        ),
-    )
-    response = chat.send_message(advisor_tools.question(ctx, student, text))
-    usage = response.usage_metadata
-    input_tokens = (usage.prompt_token_count or 0) if usage else 0
-    output_tokens = (usage.candidates_token_count or 0) if usage else 0
-    log.info("Gemini answer (%s): %s input tokens, %s output tokens", env.GEMINI_MODEL, input_tokens, output_tokens)
-
-    reply_text = (response.text or "").strip()
-    if not reply_text:  # blocked by a safety filter, or still calling tools after MAX_TOOL_ROUNDS
+def answer(db, student, text, ctx, history):
+    tools, used, proposal, citations = build_tools(db, student, ctx)
+    if not tools:
         return None
-    return {"kind": "answer", "text": reply_text, "payload": box.payload(),
-            "input_tokens": input_tokens, "output_tokens": output_tokens}
+    functions = {tool.__name__: tool for tool in tools}
+    arguments = {name: argument_model(tool) for name, tool in functions.items()}
+    declarations = [types.FunctionDeclaration(name=name, description=tool.__doc__,
+        parameters_json_schema=arguments[name].model_json_schema()) for name, tool in functions.items()]
+    config = types.GenerateContentConfig(system_instruction='\n\n'.join(instructions(ctx)),
+        max_output_tokens=1024, tools=[types.Tool(function_declarations=declarations)],
+        automatic_function_calling=types.AutomaticFunctionCallingConfig(disable=True))
+    contents = [types.Content(role='model' if row.role == 'assistant' else 'user',
+                             parts=[types.Part.from_text(text=row.text)]) for row in history]
+    while contents and contents[0].role != 'user':
+        contents.pop(0)
+    contents.append(types.Content(role='user', parts=[types.Part.from_text(text=question(ctx, student, text))]))
+    input_tokens = output_tokens = calls = 0
+    for _ in range(MAX_TOOL_ROUNDS):
+        response = client().models.generate_content(model=settings.GEMINI_MODEL, contents=contents, config=config)
+        usage = response.usage_metadata
+        if usage:
+            input_tokens += usage.prompt_token_count or 0
+            output_tokens += (usage.candidates_token_count or 0) + (usage.thoughts_token_count or 0)
+        if not response.candidates:
+            return None
+        candidate = response.candidates[0]
+        content = candidate.content
+        if content is None:
+            return None
+        requested = response.function_calls or []
+        if requested:
+            calls += len(requested)
+            if calls > MAX_TOOL_CALLS:
+                return None
+            results = []
+            for call in requested:
+                if call.name not in functions:
+                    raise ValueError('Gemini requested an unavailable academic tool')
+                values = arguments[call.name].model_validate(call.args or {}).model_dump()
+                value = json.loads(functions[call.name](**values))
+                results.append(types.Part(function_response=types.FunctionResponse(name=call.name, id=call.id, response={'result': value})))
+            # Preserve the original model content, including any thought signatures.
+            contents.extend([content, types.Content(role='user', parts=results)])
+            continue
+        finish = getattr(candidate.finish_reason, 'value', candidate.finish_reason)
+        if finish != 'STOP':
+            return None
+        reply = ''.join(part.text for part in content.parts or [] if part.text and not part.thought).strip()
+        if not reply or (not used and not ((ctx.get('rag') or {}).get('registry') and ctx['rag']['registry'].items)):
+            return None
+        payload = Toolbox(tools, used, proposal, citations).payload()
+        return {'kind': 'answer', 'text': reply, 'payload': payload,
+                'input_tokens': input_tokens, 'output_tokens': output_tokens}
+    return None

@@ -10,7 +10,7 @@ from core.time import DAY_NAMES as WEEKDAYS, short_date
 from models import Course, CourseOffering, CourseSection, Program, Student, Term
 from services.ai.context import advisor_of, catalog_label
 from services.ai import retrieval
-from services.ai.plans import find_codes
+from services.ai.plans import find_codes, find_course
 from services.catalog import current_term, next_term, prerequisite_map
 from services.courses import meeting_days, when_text
 from services.progress import course_sets, credit_totals, requirement_status
@@ -73,7 +73,8 @@ def _eligible_sections(db: Session, student: Student, term: Term, group: dict, p
 
 def next_plan(db: Session, student: Student, ctx: dict) -> dict | None:
     """Courses offered next term that fill the remaining requirement slots, evening first if preferred."""
-    term = next_term(db)
+    term = (db.query(Term).filter(Term.name == ctx["requestedTerm"]).one_or_none()
+            if ctx.get("requestedTerm") else next_term(db))
     if term is None:
         return None
     prefer_evening = ctx["prefs"].get("classTime") == "Evening"
@@ -136,7 +137,7 @@ def plan_answer(db: Session, student: Student, ctx: dict) -> dict:
     if not plan["rows"]:
         return _reply(f"I couldn't find {term.name} courses that fit what you still need. Your advisor can help you plan.", sources)
     if plan["all_filled"]:
-        text = f"Here's a plan that finishes your degree in {plan['graduation']}"
+        text = f"These {term.name} courses could cover your remaining requirements, subject to advisor review and registration checks"
         text += " with every class in the evening:" if plan["evening"] else ":"
     else:
         text = f"Here are {term.name} courses that count toward what you still need:"
@@ -181,7 +182,8 @@ def what_if_answer(db: Session, student: Student, ctx: dict, text: str) -> dict:
 def electives_answer(db: Session, student: Student, ctx: dict) -> dict:
     if not ctx["sources"]["catalog"]:
         return _reply("I can't look up electives because the course catalog is turned off as a data source.", [])
-    term = next_term(db)
+    term = (db.query(Term).filter(Term.name == ctx["requestedTerm"]).one_or_none()
+            if ctx.get("requestedTerm") else next_term(db))
     group = next((g for g in requirement_status(db, student) if g["label"].lower().startswith("elective")), None)
     if term is None or group is None:
         return _reply("I couldn't find upcoming electives for your program.", [catalog_label(db)])
@@ -197,7 +199,7 @@ def electives_answer(db: Session, student: Student, ctx: dict) -> dict:
 
 
 def _course(db: Session, code: str) -> Course | None:
-    return db.query(Course).filter(Course.course_code == code).one_or_none()
+    return find_course(db, code)
 
 
 def prerequisite_answer(db: Session, student: Student, ctx: dict, codes: list[str]) -> dict:
@@ -375,6 +377,9 @@ def answer(db: Session, student: Student | None, text: str, ctx: dict) -> dict:
     if student is None:  # an advisor's question without a selected advisee: only the documents can answer
         return knowledge_answer(text, ctx["rag"]) if _has_passages(ctx) else _reply(FALLBACK, [])
     lowered = text.lower()
+    requested = re.search(r'\b(Spring|Summer|Fall)\s+(\d{4})\b', text, re.I)
+    if requested:
+        ctx = {**ctx, "requestedTerm": f"{requested[1].title()} {requested[2]}"}
     codes = find_codes(text)
     # A policy question that isn't about the student's courses or plan is answered from the documents first.
     if (_has_passages(ctx) and not codes and retrieval.is_policy_question(text)

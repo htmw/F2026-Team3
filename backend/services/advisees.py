@@ -7,6 +7,8 @@ from datetime import date, datetime, time, timedelta, timezone
 from sqlalchemy import and_, func, or_
 from sqlalchemy.orm import Session
 
+from services.graduation import graduation_label, has_graduation_target
+
 from core.time import local_zone, now, short_date, today
 from models import (Advisor, AdvisorStudentAssignment, ApprovalRequest, Assignment, AssignmentSubmission, Conversation,
                     ConversationParticipant, Course, Enrollment, Meeting, PlanItem, Program, Student, User, UserSession)
@@ -315,7 +317,7 @@ def caseload(db: Session, advisor: Advisor, day: date | None = None) -> tuple[li
         program = programs.get(student.program_id)
         required = float(program.total_required_credits) if program else 0.0
         earned, doing = credits.get(student.student_id, (0.0, 0.0))
-        graduating = is_graduating(student.expected_graduation, earned, doing, required, terms)
+        graduating = is_graduating(graduation_label(db, student), earned, doing, required, terms)
         cumulative = ctx.cumulative.get(student.student_id)
         user = ctx.users.get(student.student_id)
         rows.append({
@@ -326,7 +328,7 @@ def caseload(db: Session, advisor: Advisor, day: date | None = None) -> tuple[li
             "status": status_for(level, graduating), "risk": level,
             "flag": flag_for(level, risk_flag, ctx.pending.get(student.student_id, []), graduating),
             "next": next_meeting_label(meetings.get(student.student_id), day),
-            "graduates": grad_label(student.expected_graduation),
+            "graduates": grad_label(graduation_label(db, student)),
             "_sort": ((user.last_name if user and user.last_name else student.name.split()[-1]).casefold(), student.name),
             "_student": student,
             "_riskFlag": risk_flag,

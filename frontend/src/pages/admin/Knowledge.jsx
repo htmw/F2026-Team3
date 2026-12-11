@@ -99,7 +99,7 @@ export default function AdminKnowledge() {
         <StatTile label="Live documents" value={summary.live} />
         <StatTile label="Drafts awaiting approval" value={summary.drafts}
           pill={summary.drafts > 0 ? { tone: 'amber', text: 'Review' } : undefined} warn={summary.drafts > 0} />
-        <StatTile label="Passages indexed" value={summary.passages.toLocaleString()} />
+        <StatTile label="Live passages" value={summary.passages.toLocaleString()} />
         <StatTile label="Last updated" value={summary.lastUpdated ? relativeDate(summary.lastUpdated) : '—'} />
       </section>
 

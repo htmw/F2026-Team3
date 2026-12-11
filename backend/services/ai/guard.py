@@ -6,7 +6,7 @@ SYNONYMS = {
     "Visa and immigration": ["visa", "immigration", "i-20", "cpt", "sevis", "work permit", "green card"],
     "Mental health": ["mental health", "anxiety", "anxious", "depressed", "depression", "counseling", "therapy", "stress"],
     "Financial aid": ["financial aid", "fafsa", "scholarship", "loan", "tuition aid", "grant"],
-    "Grade appeals": ["grade appeal", "appeal", "dispute my grade", "dispute a grade", "change my grade"],
+    "Grade appeals": ["grade appeal", "grade appeals", "appeal", "appeals", "dispute my grade", "dispute a grade", "change my grade"],
 }
 OFFICES = {
     "Visa and immigration": "international students office",
@@ -19,7 +19,8 @@ STOP_WORDS = {"and", "the", "for", "with"}
 
 def _words(topic: str) -> list[str]:
     own = [word for word in re.findall(r"[a-z0-9-]+", topic.lower()) if len(word) > 3 and word not in STOP_WORDS]
-    return SYNONYMS.get(topic, []) + own
+    # Known topics use curated phrases: splitting "Grade appeals" must not block ordinary grades.
+    return SYNONYMS[topic] if topic in SYNONYMS else own
 
 
 def check(text: str, topics: list[str]) -> dict | None:

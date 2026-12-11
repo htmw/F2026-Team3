@@ -1,17 +1,15 @@
-"""Claude engine for the AI advisor (spec 13). Claude answers only from tool results; the instructions and tools are
-shared with the Gemini engine (services.ai.tools). Returns None on a refusal or an empty answer; API errors propagate
-and services.ai.ask() falls back to the rules engine."""
-import logging
+"""Retained Claude transport using the shared, permission-filtered academic tools.
 
+Gemini remains the configured Sprint 3 provider; this adapter makes no calls unless invoked.
+"""
+import logging
 import anthropic
 from anthropic import beta_tool
 from sqlalchemy.orm import Session
-
 from models import Student
-from services.ai import tools as advisor_tools
+from services.ai import tools as shared_tools
 
 log = logging.getLogger(__name__)
-
 MODEL = "claude-opus-5-5"
 MAX_TOOL_ROUNDS = 8
 
@@ -27,12 +25,12 @@ def client() -> anthropic.Anthropic:
 
 
 def answer(db: Session, student: Student, text: str, ctx: dict, history: list) -> dict | None:
-    box = advisor_tools.build(db, student, ctx)
-
+    box = shared_tools.build(db, student, ctx)
+    tools = box.functions
     messages = [{"role": message.role, "content": message.text} for message in history]
     while messages and messages[0]["role"] != "user":
         messages.pop(0)
-    messages.append({"role": "user", "content": advisor_tools.question(ctx, student, text)})
+    messages.append({"role": "user", "content": shared_tools.question(ctx, student, text)})
 
     runner = client().beta.messages.tool_runner(
         model=MODEL,
@@ -42,8 +40,8 @@ def answer(db: Session, student: Student, text: str, ctx: dict, history: list) -
         betas=["server-side-fallback-2026-07-01"],
         fallbacks="default",
         cache_control={"type": "ephemeral"},
-        system=[{"type": "text", "text": part} for part in advisor_tools.instructions(ctx)],
-        tools=[beta_tool(function) for function in box.functions],
+        system=[{"type": "text", "text": part} for part in shared_tools.instructions(ctx)],
+        tools=[beta_tool(function) for function in tools],
         messages=messages,
         max_iterations=MAX_TOOL_ROUNDS,
     )
@@ -61,5 +59,7 @@ def answer(db: Session, student: Student, text: str, ctx: dict, history: list) -
     reply_text = "".join(block.text for block in final.content if block.type == "text").strip()
     if not reply_text:
         return None
-    return {"kind": "answer", "text": reply_text, "payload": box.payload(),
+
+    payload = box.payload()
+    return {"kind": "answer", "text": reply_text, "payload": payload,
             "input_tokens": input_tokens, "output_tokens": output_tokens}

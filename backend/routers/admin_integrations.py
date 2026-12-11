@@ -13,8 +13,8 @@ from core.errors import bad_request
 from database import get_db
 from models import User
 from schemas.integrations import (ApiKeyCreated, ApiKeyIn, ApiKeysOut, ImportOut, IntegrationOut, IntegrationsOut,
-                                  OAuthUrlOut, SkippedOut, SmtpIn, SyncConnectIn, SyncRunsOut, SyncStartedOut)
-from services import admin_overview, api_keys, imports, integrations
+                                  OAuthUrlOut, SubmissionImportOut, SourceImportOut, ScheduleImportOut, SkippedOut, SmtpIn, SyncConnectIn, SyncRunsOut, SyncStartedOut)
+from services import admin_overview, api_keys, excel_imports, imports, integrations, submission_imports, source_imports, schedule_imports
 from services.sis import sync as sis_sync
 from services.audit import request_ip
 
@@ -76,17 +76,58 @@ def sync_skipped(run_id: int, user: User = Depends(admin_only), db: Session = De
     return {"skipped": sis_sync.skipped(db, run_id)}
 
 
-@router.post("/imports", response_model=ImportOut)
-def run_import(request: Request, type: Literal["courses", "enrollments", "grades", "attendance"] = Query(...),
-               body: bytes = Body(..., media_type="text/csv"), x_filename: str | None = Header(None, max_length=200),
-               user: User = Depends(admin_only), db: Session = Depends(get_db)):
+def _import_file(body, format, sheet):
     if len(body) > imports.MAX_IMPORT_BYTES:
         raise bad_request("The file is larger than 1 MB.")
-    try:
-        text = body.decode("utf-8-sig")
-    except UnicodeDecodeError:
-        raise bad_request("Save the file as a UTF-8 CSV.") from None
-    return imports.run(db, user, type, text, x_filename, ip=request_ip(request))
+    source_rows = None
+    if format == "xlsx":
+        text, source_rows = excel_imports.to_csv(body, sheet)
+    else:
+        if sheet is not None:
+            raise bad_request("Worksheet selection applies only to Excel files.")
+        try:
+            text = body.decode("utf-8-sig")
+        except UnicodeDecodeError:
+            raise bad_request("Save the file as a UTF-8 CSV.") from None
+    return text, source_rows
+
+
+@router.post("/imports/submissions", response_model=SubmissionImportOut)
+def import_submissions(request: Request, body: bytes = Body(..., media_type="application/octet-stream"),
+                       format: Literal["csv", "xlsx"] = Query("csv"),
+                       sheet: str | None = Query(None, min_length=1, max_length=31),
+                       user: User = Depends(admin_only), db: Session = Depends(get_db)):
+    text, source_rows = _import_file(body, format, sheet)
+    return submission_imports.run(db, user, text, source_rows, ip=request_ip(request))
+
+
+@router.post("/imports/schedules", response_model=ScheduleImportOut)
+def import_schedules(request: Request, body: bytes = Body(..., media_type="application/octet-stream"),
+                     format: Literal["csv", "xlsx"] = Query("csv"),
+                     sheet: str | None = Query(None, min_length=1, max_length=31),
+                     user: User = Depends(admin_only), db: Session = Depends(get_db)):
+    text, source_rows = _import_file(body, format, sheet)
+    return schedule_imports.run(db, user, text, source_rows, ip=request_ip(request))
+
+
+@router.post("/imports/{source_kind}", response_model=SourceImportOut)
+def import_source(source_kind: Literal["activity", "coverage"], request: Request,
+                  body: bytes = Body(..., media_type="application/octet-stream"),
+                  format: Literal["csv", "xlsx"] = Query("csv"),
+                  sheet: str | None = Query(None, min_length=1, max_length=31),
+                  confirmed: bool = Query(False), user: User = Depends(admin_only), db: Session = Depends(get_db)):
+    text, source_rows = _import_file(body, format, sheet)
+    return source_imports.run(db, user, source_kind, text, source_rows, ip=request_ip(request), confirmed=confirmed)
+
+
+@router.post("/imports", response_model=ImportOut)
+def run_import(request: Request, type: Literal["courses", "enrollments", "grades", "attendance"] = Query(...),
+               body: bytes = Body(..., media_type="application/octet-stream"),
+               format: Literal["csv", "xlsx"] = Query("csv"),
+               sheet: str | None = Query(None, min_length=1, max_length=31), x_filename: str | None = Header(None, max_length=200),
+               user: User = Depends(admin_only), db: Session = Depends(get_db)):
+    text, source_rows = _import_file(body, format, sheet)
+    return imports.run(db, user, type, text, x_filename, ip=request_ip(request), source_rows=source_rows)
 
 
 @router.get("/api-keys", response_model=ApiKeysOut)

@@ -71,6 +71,10 @@ def _run(db: Session, tsquery, q: str, audience: str, categories, limit: int, in
 
     hits, per_doc = [], {}
     for chunk, doc, version, value, text in rows:
+        if not include_drafts:
+            from services.knowledge.integrity import verified
+            if not verified(db, doc.id, chunk.version_id):
+                continue
         if per_doc.get(doc.id, 0) >= PER_DOCUMENT:
             continue
         per_doc[doc.id] = per_doc.get(doc.id, 0) + 1
@@ -115,6 +119,9 @@ def passage_for(db: Session, chunk_id: int, role: str) -> dict | None:
     if row is None:
         return None
     chunk, doc, version = row
+    from services.knowledge.integrity import verified
+    if not verified(db, doc.id, chunk.version_id):
+        return None
     if role != "admin" and doc.audience not in AUDIENCES[role]:
         return None
     return {"chunk_id": chunk.id, "document_id": doc.id, "title": doc.title, "category": doc.category,

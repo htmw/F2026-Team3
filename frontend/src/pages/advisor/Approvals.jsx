@@ -124,8 +124,8 @@ export default function AdvisorApprovals() {
   )
 }
 
-function CheckPill({ ok }) {
-  return <Pill tone={ok ? 'teal' : 'amber'}>{ok ? 'Pre-check passed' : 'Needs a look'}</Pill>
+function CheckPill({ ok, status }) {
+  return <Pill tone={ok ? 'teal' : 'amber'}>{status !== 'Pending' ? 'Submission checks' : ok ? 'Pre-check passed' : 'Needs a look'}</Pill>
 }
 
 function RequestCard({ row, prechecks, selected, onSelect }) {
@@ -140,7 +140,7 @@ function RequestCard({ row, prechecks, selected, onSelect }) {
       <span className="text-sm text-slate">{row.item}</span>
       <span className="flex flex-wrap gap-1.5">
         <Pill tone="gray">{row.type}</Pill>
-        {prechecks && <CheckPill ok={row.ok} />}
+        {prechecks && <CheckPill ok={row.ok} status={row.status} />}
       </span>
     </button>
   )
@@ -182,8 +182,9 @@ function RequestDetail({ request, prechecks, onDecided, onReopen }) {
 
       {prechecks && (
         <Notice tone={request.ok ? 'teal' : 'amber'} icon={request.ok ? 'shield' : 'alert'}>
-          <strong>Acadmate pre-check</strong>
+          <strong>{request.status === 'Pending' ? 'Acadmate pre-check' : 'Checks recorded at submission'}</strong>
           <span className="block">{request.check}</span>
+          <span className="block mt-1">These checks reflect the submitted plan. Approval does not confirm that courses or seats are currently available.</span>
         </Notice>
       )}
 

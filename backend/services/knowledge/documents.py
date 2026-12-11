@@ -111,10 +111,12 @@ def _new_version(db: Session, doc: KnowledgeDocument, actor: User | None, data: 
     return version
 
 
-def _approve_fields(doc: KnowledgeDocument, actor: User | None) -> None:
+def _approve_fields(db: Session, doc: KnowledgeDocument, actor: User | None) -> None:
     doc.approval_status = "approved"
     doc.approved_by = actor.user_id if actor else None
     doc.approved_at = now()
+    from services.knowledge.integrity import seal
+    seal(db, doc)
 
 
 # --- mutations -----------------------------------------------------------------------------------------------------
@@ -141,7 +143,7 @@ def create(db: Session, actor: User, data: bytes, filename: str, meta: dict, ip:
     doc.current_version_id = version.id
     process(db, doc, version)
     if meta.get("approve") and version.status == "ready":
-        _approve_fields(doc, actor)
+        _approve_fields(db, doc, actor)
     audit.record(db, actor, "knowledge.upload", f'Uploaded "{doc.title}" to the knowledge base', ("knowledge", doc.id),
                  {"status": [None, doc.status], "approval": [None, doc.approval_status]}, ip=ip)
     db.commit()
@@ -169,7 +171,7 @@ def add_version(db: Session, actor: User, doc: KnowledgeDocument, data: bytes, f
         doc.current_version_id = version.id
         _copy_status(doc, version)
         if approve or system:
-            _approve_fields(doc, actor)
+            _approve_fields(db, doc, actor)
         elif doc.approval_status == "approved":
             doc.approval_status, doc.approved_by, doc.approved_at = "draft", None, None
     doc.updated_at = now()
@@ -214,11 +216,13 @@ def approve(db: Session, actor: User, doc: KnowledgeDocument, ip: str | None = N
         raise conflict("Restore the document before approving it.")
     if doc.status != "ready":
         raise conflict("Only processed documents can be approved.")
-    if doc.approval_status != "approved":
-        _approve_fields(doc, actor)
+    from services.knowledge.integrity import verified
+    if doc.approval_status != "approved" or not verified(db, doc.id):
+        previous = doc.approval_status
+        _approve_fields(db, doc, actor)
         doc.updated_at = now()
         audit.record(db, actor, "knowledge.approve", f'Approved "{doc.title}" for the AI advisor', ("knowledge", doc.id),
-                     {"approval": ["draft", "approved"]}, ip=ip)
+                     {"approval": [previous, "approved"]}, ip=ip)
         db.commit()
     return doc
 

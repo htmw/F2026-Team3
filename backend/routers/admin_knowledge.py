@@ -145,3 +145,46 @@ def download(document_id: int, version_id: int, user: User = Depends(admin_only)
     data, mime, name = knowledge.version_file(db, knowledge.get(db, document_id), version_id)
     return Response(content=data, media_type=mime,
                     headers={"Content-Disposition": f"attachment; filename*=UTF-8''{quote(name)}"})
+
+
+from datetime import date
+from pydantic import Field
+from schemas.base import ApiModel
+from services import approved_guidance
+
+
+class KnowledgeApprovalIn(ApiModel):
+    version: str = Field(min_length=1, max_length=80)
+    sha256: str = Field(pattern=r'^[0-9a-f]{64}$')
+    effective_from: date
+    effective_until: date | None = None
+
+
+@router.post('/{document_id}/approval')
+def approve_guidance(document_id: int, body: KnowledgeApprovalIn,
+                     user: User = Depends(admin_only), db: Session = Depends(get_db)):
+    result = approved_guidance.approve(db, user, document_id, **body.model_dump())
+    db.commit()
+    return {'approval': result}
+
+
+@router.delete('/{document_id}/approval', status_code=204)
+def revoke_guidance(document_id: int, user: User = Depends(admin_only), db: Session = Depends(get_db)):
+    approved_guidance.revoke(db, user, document_id)
+    db.commit()
+
+
+@router.get('/{document_id}/review')
+def review_guidance(document_id: int, user: User = Depends(admin_only), db: Session = Depends(get_db)):
+    """Admin-only source preview and server checksum; never expose raw uploads to students."""
+    import hashlib
+    from models import KnowledgeChunk, SystemSetting
+    document = knowledge.get(db, document_id)
+    if document is None:
+        raise not_found('Knowledge document')
+    chunks = db.query(KnowledgeChunk).filter(KnowledgeChunk.document_id == document_id, KnowledgeChunk.version_id == document.current_version_id).order_by(KnowledgeChunk.chunk_index).all()
+    setting = db.get(SystemSetting, approved_guidance.KEY)
+    approval = (setting.value or {}).get(str(document_id)) if setting else None
+    return {'documentId': document_id, 'title': document.title, 'status': document.status,
+            'sha256': hashlib.sha256(db.get(KnowledgeVersion, document.current_version_id).file_content).hexdigest(), 'approval': approval,
+            'chunks': [{'index': row.chunk_index, 'text': row.content} for row in chunks]}

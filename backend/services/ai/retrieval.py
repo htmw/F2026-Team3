@@ -36,7 +36,9 @@ def is_policy_question(text: str) -> bool:
     lowered = " ".join(text.lower().split())
     if any(phrase in lowered for phrase in OWN_DATA):
         return False
-    if COURSE_CODE.search(text) and ("prereq" in lowered or "prerequisite" in lowered):
+    if COURSE_CODE.search(text) and ("prereq" in lowered or "prerequisite" in lowered or "together" in lowered or "can i take" in lowered):
+        return False
+    if "take only one course" in lowered and not any(word in lowered for word in ("policy", "allowed", "required", "visa", "full-time")):
         return False
     return any(re.search(rf"(?<![a-z]){re.escape(word)}(?![a-z])", lowered) for word in POLICY_WORDS)
 
@@ -46,6 +48,7 @@ class Registry:
     """The numbered passages one answer may cite."""
     items: list[dict] = field(default_factory=list)
     searches: int = 0
+    invalid: set[int] = field(default_factory=set)
 
     def add(self, hit: dict) -> int | None:
         for n, item in enumerate(self.items, start=1):
@@ -57,7 +60,7 @@ class Registry:
         return len(self.items)
 
     def get(self, n: int) -> dict | None:
-        return self.items[n - 1] if 1 <= n <= len(self.items) else None
+        return self.items[n - 1] if 1 <= n <= len(self.items) and n not in self.invalid else None
 
 
 def search(db: Session, query: str, audience: str, limit: int = 5, category: str | None = None) -> list[dict]:

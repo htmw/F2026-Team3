@@ -249,3 +249,167 @@ def test_api_key_lifecycle(admin, client):
 def test_api_key_validation(admin):
     assert_envelope(admin.post(f"{ADMIN}/api-keys", json={"name": ""}), 422, "VALIDATION_ERROR")
     assert_envelope(admin.post(f"{ADMIN}/api-keys", json={"name": "X", "scope": "users:write"}), 422, "VALIDATION_ERROR")
+
+
+# Sprint 3 import acceptance.
+def test_malformed_csv_is_rejected_before_any_rows_are_written(admin):
+    code = f"ZX {uuid.uuid4().int % 900 + 100}"
+    body = f'code,name,credits,type,description\n{code},Valid row,3,Core,\nZX 999,"Unclosed name,3,Core,\n'
+    error = assert_envelope(_import(admin, "courses", body), 400, "BAD_REQUEST")
+    assert "Invalid CSV near line" in error["message"]
+    with SessionLocal() as db:
+        assert db.query(Course).filter(Course.course_code == code).count() == 0
+
+
+def test_duplicate_enrollments_and_components_do_not_create_extra_records(admin, make_user):
+    user = make_user("student")
+    with SessionLocal() as db:
+        student = Student(user_id=user.user_id, name=user.name, email=user.email, program_id=1)
+        db.add(student)
+        db.commit()
+        sid = student.student_id
+    row = f"{user.email},CS 600,Spring 2027,in_progress\n"
+    body = _import(admin, "enrollments", "student_email,course_code,term,status\n" + row * 2).json()
+    assert (body["created"], body["updated"], body["skipped"]) == (1, 1, [])
+    grade = f"student_email,course_code,term,component,weight,score\n{user.email},CS 600,Spring 2027,Quiz,20,70\n"
+    assert _import(admin, "grades", grade).json()["created"] == 1
+    assert _import(admin, "grades", grade.replace(",70", ",85")).json()["updated"] == 1
+    with SessionLocal() as db:
+        enrollment = db.query(Enrollment).filter(Enrollment.student_id == sid).one()
+        item = db.query(GradeItem).filter(GradeItem.enrollment_id == enrollment.enrollment_id).one()
+        assert float(item.score) == 85
+
+
+def test_invalid_import_references_and_status_are_reported_by_line(admin):
+    body = _import(admin, "enrollments", "student_email,course_code,term,status\n"
+        "missing@example.com,CS 600,Spring 2027,in_progress\n"
+        "amara.okafor@pac.edu,CS 600,Unknown term,in_progress\n"
+        "amara.okafor@pac.edu,CS 600,Spring 2027,inprogress\n").json()
+    assert (body["created"], body["updated"]) == (0, 0)
+    assert [r["line"] for r in body["skipped"]] == [2, 3, 4]
+    assert "No student" in body["skipped"][0]["reason"]
+    assert "Unknown term" in body["skipped"][1]["reason"]
+    assert "in_progress" in body["skipped"][2]["reason"]
+
+
+def test_import_rejects_invalid_encoding_and_oversize_files(admin):
+    for content in (b"\xff", b"x" * (1024 * 1024 + 1)):
+        assert_envelope(admin.post(f"{ADMIN}/imports?type=courses", content=content,
+            headers={"Content-Type": "text/csv"}), 400, "BAD_REQUEST")
+
+
+
+def test_quoted_fields_bom_blank_lines_and_bad_numeric_rows(admin):
+    code = f"ZW {uuid.uuid4().int % 900 + 100}"
+    body = _import(admin, "courses", '\ufeffcode,name,credits,type,description\n\n'
+        + f'{code},"Topics, applied",3,Core,"First line\nSecond line"\n'
+        + 'ZW 998,Bad credits,NaN,Core,\n'
+        + 'ZW 997,Too many,3,Core,,extra\n').json()
+    assert (body["created"], body["updated"]) == (1, 0)
+    assert [r["line"] for r in body["skipped"]] == [5, 6]
+    assert "between" in body["skipped"][0]["reason"]
+    assert body["skipped"][1]["reason"] == "Too many columns"
+    with SessionLocal() as db:
+        course = db.query(Course).filter(Course.course_code == code).one()
+        assert course.course_name == "Topics, applied"
+        assert course.description == "First line\nSecond line"
+
+
+
+def _xlsx(rows, extra_sheet=False):
+    import io
+    from openpyxl import Workbook
+    workbook = Workbook()
+    workbook.active.title = "Data"
+    for row in rows:
+        workbook.active.append(row)
+    if extra_sheet:
+        workbook.create_sheet("Other")
+    output = io.BytesIO()
+    workbook.save(output)
+    workbook.close()
+    return output.getvalue()
+
+
+def _import_xlsx(client, kind, body, **params):
+    return client.post(f"{ADMIN}/imports", params={"type": kind, "format": "xlsx", **params},
+        content=body, headers={"Content-Type": "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"})
+
+
+def test_excel_course_import_matches_csv_and_reimport_is_an_update(admin):
+    code = f"XV {uuid.uuid4().int % 900 + 100}"
+    body = _xlsx([["code", "name", "credits", "type", "description"],
+                  [code, "Topics, applied", 3, "Core", "Line one\nLine two"]])
+    result = _import_xlsx(admin, "courses", body)
+    assert result.status_code == 200, result.text
+    assert (result.json()["created"], result.json()["updated"]) == (1, 0)
+    again = _import(admin, "courses", f'code,name,credits,type,description\n{code},"Topics, applied",3,Core,"Line one\nLine two"\n').json()
+    assert (again["created"], again["updated"]) == (0, 1)
+    assert _import_xlsx(admin, "courses", body).json()["updated"] == 1
+    with SessionLocal() as db:
+        row = db.query(Course).filter(Course.course_code == code).one()
+        assert (row.course_name, float(row.credits), row.description) == ("Topics, applied", 3, "Line one\nLine two")
+
+
+def test_excel_enrollment_and_both_grade_templates(admin, make_user):
+    user = make_user("student")
+    with SessionLocal() as db:
+        db.add(Student(user_id=user.user_id, name=user.name, email=user.email, program_id=1))
+        db.commit()
+    headers = ["student_email", "course_code", "term"]
+    row = [user.email, "CS 600", "Spring 2027"]
+    assert _import_xlsx(admin, "enrollments", _xlsx([headers + ["status"], row + ["in_progress"]])).json()["created"] == 1
+    result = _import_xlsx(admin, "grades", _xlsx([headers + ["component", "weight", "score"], row + ["Quiz", 20, 0]]))
+    assert result.status_code == 200 and result.json()["created"] == 1
+    with SessionLocal() as db:
+        student = db.query(Student).filter(Student.user_id == user.user_id).one()
+        enrollment = db.query(Enrollment).filter(Enrollment.student_id == student.student_id).one()
+        assert float(db.query(GradeItem).filter(GradeItem.enrollment_id == enrollment.enrollment_id).one().score) == 0
+    result = _import_xlsx(admin, "grades", _xlsx([headers + ["grade", "grade_points"], row + ["B", None]]))
+    assert result.status_code == 200 and result.json()["updated"] == 1
+
+
+def test_excel_error_rows_keep_worksheet_row_numbers(admin):
+    code = f"XW {uuid.uuid4().int % 900 + 100}"
+    body = _xlsx([["code", "name", "credits", "type", "description"],
+        [code, "Good", 3, "Core", "Two\nlines"], [], ["invalid", "Bad", 3, "Core", ""]])
+    result = _import_xlsx(admin, "courses", body).json()
+    assert result["created"] == 1
+    assert result["skipped"][0]["line"] == 4
+
+
+@pytest.mark.parametrize("value", ["=1+2", "#DIV/0!", True])
+def test_excel_unsupported_cells_fail_before_writes(admin, value):
+    code = f"XX {uuid.uuid4().int % 900 + 100}"
+    body = _xlsx([["code", "name", "credits", "type", "description"],
+        [code, "Good", 3, "Core", ""], ["XX 999", "Bad", value, "Core", ""]])
+    error = assert_envelope(_import_xlsx(admin, "courses", body), 400, "BAD_REQUEST")
+    assert "C3" in error["message"]
+    with SessionLocal() as db:
+        assert db.query(Course).filter(Course.course_code == code).count() == 0
+
+
+def test_excel_requires_explicit_sheet_for_multiple_sheets(admin):
+    body = _xlsx([["code", "name", "credits", "type", "description"], ["XY 812", "Sheet test", 3, "Core", ""]], extra_sheet=True)
+    assert_envelope(_import_xlsx(admin, "courses", body), 400, "BAD_REQUEST")
+    assert_envelope(_import_xlsx(admin, "courses", body, sheet="Missing"), 400, "BAD_REQUEST")
+    assert _import_xlsx(admin, "courses", body, sheet="Data").status_code == 200
+
+
+def test_excel_bad_zip_expansion_and_dimensions_are_rejected(admin, monkeypatch):
+    from services import excel_imports
+    assert_envelope(_import_xlsx(admin, "courses", b"not a workbook"), 400, "BAD_REQUEST")
+    body = _xlsx([["code", "name", "credits", "type", "description"], ["XY 813", "Bound test", 3, "Core", ""]])
+    monkeypatch.setattr(excel_imports, "MAX_EXPANDED_BYTES", 1)
+    assert_envelope(_import_xlsx(admin, "courses", body), 400, "BAD_REQUEST")
+    monkeypatch.setattr(excel_imports, "MAX_EXPANDED_BYTES", 10 * 1024 * 1024)
+    monkeypatch.setattr(excel_imports, "MAX_IMPORT_ROWS", 0)
+    assert_envelope(_import_xlsx(admin, "courses", body), 400, "BAD_REQUEST")
+
+
+def test_excel_import_retains_admin_authorization(client, as_user):
+    body = _xlsx([["code", "name", "credits", "type", "description"], ["XY 814", "Unauthorized", 3, "Core", ""]])
+    assert_envelope(_import_xlsx(client, "courses", body), 401, "UNAUTHENTICATED")
+    for role in ("student", "advisor"):
+        as_user(role)
+        assert_envelope(_import_xlsx(client, "courses", body), 403, "FORBIDDEN")

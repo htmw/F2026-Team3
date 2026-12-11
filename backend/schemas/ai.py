@@ -118,7 +118,7 @@ class MessageOut(ApiModel):
     follow: str | None
     actions: list[ActionOut]
     sources: list[str]
-    citations: list[CitationOut] = []
+    citations: list[dict] = Field(default_factory=list)
     ungrounded: bool = False
     retrieved: list[RetrievedOut] = []  # only in the admin test box
     rating: int | None

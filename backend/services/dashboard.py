@@ -7,6 +7,8 @@ from datetime import timedelta
 
 from sqlalchemy.orm import Session
 
+from services.graduation import graduation_label, has_graduation_target
+
 from core.time import DAY_NAMES, day_label, today
 from models import Course, Enrollment, Program, StudySession, Student, User
 from services.academics import current_grade, gpa, points_for
@@ -162,9 +164,9 @@ def stats(db: Session, student: Student) -> list[dict]:
         credits,
         _attendance_stat(current),
         # Spec 23 (approvals) adds "Confirmed" / "Pending capstone approval".
-        {"key": "graduation", "label": "Expected graduation", "value": student.expected_graduation or "—",
-         "pill": "Planned", "tone": "indigo", "pct": credits["pct"], "warn": False,
-         "note": f"{remaining:g} credits to go"},
+        {"key": "graduation", "label": "Expected graduation", "value": graduation_label(db, student) or "—",
+         "pill": "Planned" if has_graduation_target(student) else "Estimate", "tone": "indigo", "pct": credits["pct"], "warn": False,
+         "note": f"{remaining:g} credits to go" if has_graduation_target(student) else "At 9 credits each Spring/Fall; current courses must be passed"},
     ]
 
 
