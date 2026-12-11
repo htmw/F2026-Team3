@@ -31,7 +31,13 @@ The checksum is also in acadmate-frozen-artifacts-v1.zip.sha256 beside the packa
 
 Run from the root of your own checkout containing the Sprint 3 integration. Place the supplied ZIP in Downloads, or adjust $artifactZip below. Keep an existing virtual environment; create one only if absent.
 
-The new tools/provision_ml_artifacts.py and this document are currently LOCAL UNCOMMITTED changes. Until an approved commit makes the tool available remotely, share the Python tool separately alongside the ZIP and place it at tools/provision_ml_artifacts.py, or run it by absolute path with --repo pointing to your checkout. The ZIP deliberately contains only artifacts and their manifest. No package has been sent automatically.
+The provisioning script is versioned in this integration. Teammates should pull `main` after the PR is merged, then download the trusted bundle from the **Frozen ML artifacts v1** release:
+
+https://github.com/htmw/F2026-Team3/releases/tag/frozen-ml-v1
+
+Direct ZIP: https://github.com/htmw/F2026-Team3/releases/download/frozen-ml-v1/acadmate-frozen-artifacts-v1.zip
+
+Download `acadmate-frozen-artifacts-v1.zip` and its SHA-256 sidecar. Do not unpack it manually or commit the installed files. Check the digest below before running the installer. On a Mac/Linux checkout, use `.venv/bin/python` instead of `.\venv\Scripts\python.exe`; the installer and verification are cross-platform. Install the same pinned requirements. A model smoke pass needs no database; database-backed endpoints additionally require the reviewed schema and coherent academic/LMS fixture data. The bundle alone does not resolve a loader's missing-user/foreign-key error.
 
 ```powershell
 if (-not (Test-Path .\.venv\Scripts\python.exe)) { py -3.13 -m venv .venv }
