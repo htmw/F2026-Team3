@@ -27,6 +27,10 @@ DEFAULTS = {
     "security": {"google": True, "mfa": True, "ipLog": True, "timeout": "2 hours"},
     "retention": {"ai": "1 year", "audit": "1 year"},
     "branding": {"accent": "#0F766E"},
+    # Early alerts (spec 41). absenceCount 0 turns the absence rule off.
+    "alerts": {"enabled": True, "gpaDrop": 0.4, "missedCount": 3, "missedDays": 14, "absenceCount": 3,
+               "attendancePct": 85, "minSessions": 4, "gradeDrop": 10, "gradeDropDays": 14, "gradeFloor": 70,
+               "notifyStudents": True, "emailAdvisors": True},
 }
 KEYS = tuple(DEFAULTS)
 

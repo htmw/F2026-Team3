@@ -15,6 +15,7 @@ import StudentBookMeeting from './pages/student/BookMeeting.jsx'
 import AdvisorAdvisees from './pages/advisor/Advisees.jsx'
 import AdvisorDashboard from './pages/advisor/Dashboard.jsx'
 import AdvisorAcademicRisk from './pages/advisor/AcademicRisk.jsx'
+import AdvisorAiAssistant from './pages/advisor/AiAssistant.jsx'
 import AdvisorStudentRecord from './pages/advisor/StudentRecord.jsx'
 import AdvisorApprovals from './pages/advisor/Approvals.jsx'
 import AdvisorMeetings from './pages/advisor/Meetings.jsx'
@@ -28,6 +29,7 @@ import AdminAdvisors from './pages/admin/Advisors.jsx'
 import AdminAuditLog from './pages/admin/AuditLog.jsx'
 import AdminCatalog from './pages/admin/Catalog.jsx'
 import AdminIntegrations from './pages/admin/Integrations.jsx'
+import AdminKnowledge from './pages/admin/Knowledge.jsx'
 import AdminSettings from './pages/admin/Settings.jsx'
 
 // Dev-only component showcase; the dynamic import is dropped from production builds.
@@ -55,6 +57,7 @@ export default function App() {
       <Route path="/advisor" element={<AppShell role="advisor" />}>
         <Route index element={<AdvisorDashboard />} />
         <Route path="academic-risk" element={<AdvisorAcademicRisk />} />
+        <Route path="ai-assistant" element={<AdvisorAiAssistant />} />
         <Route path="advisees" element={<AdvisorAdvisees />} />
         <Route path="advisees/:studentId" element={<AdvisorStudentRecord />} />
         <Route path="approvals" element={<AdvisorApprovals />} />
@@ -70,6 +73,7 @@ export default function App() {
         <Route path="advisors" element={<AdminAdvisors />} />
         <Route path="catalog" element={<AdminCatalog />} />
         <Route path="ai" element={<AdminAiSettings />} />
+        <Route path="knowledge" element={<AdminKnowledge />} />
         <Route path="integrations" element={<AdminIntegrations />} />
         <Route path="audit" element={<AdminAuditLog />} />
         <Route path="settings" element={<AdminSettings />} />

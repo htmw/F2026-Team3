@@ -14,7 +14,7 @@ export class ApiError extends Error {
 export const apiUrl = (path) => `${API_URL}${path}`
 
 // Sends `body` as JSON by default. Pass `contentType` (e.g. 'text/csv') to send a string or File as-is.
-export async function api(path, { method = 'GET', body, signal, contentType } = {}) {
+export async function api(path, { method = 'GET', body, signal, contentType, headers = {} } = {}) {
   const hasBody = body !== undefined
   let response
   try {
@@ -22,7 +22,7 @@ export async function api(path, { method = 'GET', body, signal, contentType } = 
       method,
       signal,
       credentials: 'include',
-      headers: hasBody ? { 'Content-Type': contentType ?? 'application/json' } : undefined,
+      headers: { ...(hasBody ? { 'Content-Type': contentType ?? 'application/json' } : {}), ...headers },
       body: hasBody ? (contentType ? body : JSON.stringify(body)) : undefined,
     })
   } catch (err) {

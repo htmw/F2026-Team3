@@ -20,9 +20,14 @@ class NextMeetingOut(ApiModel):
     time: str
 
 
+class KnowledgeInfoOut(ApiModel):
+    on: bool
+    documents: int
+
+
 class AiContextOut(ApiModel):
     enabled: bool
-    engine: Literal["Claude", "Rules"]
+    engine: Literal["Claude","Gemini", "Rules"]
     daily_limit: int
     remaining_today: int
     prompts: list[str]
@@ -34,12 +39,30 @@ class AiContextOut(ApiModel):
     advisor: AdvisorRef | None
     next_meeting: NextMeetingOut | None
     retention: str
+    knowledge: KnowledgeInfoOut
+
+
+class AdvisorAiContextOut(ApiModel):
+    enabled: bool
+    engine: Literal["Claude", "Gemini", "Rules"]
+    daily_limit: int
+    remaining_today: int
+    prompts: list[str]
+    sources: list[str]
+    retention: str
+    knowledge: KnowledgeInfoOut
+
+
+class AdvisorAskIn(ApiModel):
+    text: Question
+    student_id: int | None = None  # the advisee the new thread is about
 
 
 class ThreadOut(ApiModel):
     id: int
     title: str
     updated_at: str
+    student_id: int | None = None  # advisor threads: the advisee the thread is about
 
 
 class ThreadListOut(ApiModel):
@@ -60,6 +83,30 @@ class ActionOut(ApiModel):
     to: str
 
 
+class CitationOut(ApiModel):
+    """A cited knowledge base passage, snapshotted when the answer was written (spec 40)."""
+    n: int
+    chunk_id: int
+    document_id: int
+    title: str
+    category: str
+    heading: str | None = None
+    page_number: int | None = None
+    version: int | None = None
+    source_url: str | None = None
+    audience: str = "all"
+    effective_from: str | None = None
+    quote: str
+    outdated: bool = False
+
+
+class RetrievedOut(ApiModel):
+    n: int
+    title: str
+    heading: str | None = None
+    score: float
+
+
 class MessageOut(ApiModel):
     id: int
     role: Literal["user", "assistant"]
@@ -71,6 +118,9 @@ class MessageOut(ApiModel):
     follow: str | None
     actions: list[ActionOut]
     sources: list[str]
+    citations: list[dict] = Field(default_factory=list)
+    ungrounded: bool = False
+    retrieved: list[RetrievedOut] = []  # only in the admin test box
     rating: int | None
 
 
@@ -144,7 +194,7 @@ class FlagResultOut(ApiModel):
 # --- admin AI settings and test box (spec 34) ----------------------------------------------------------------------
 
 Style = Literal["Concise", "Balanced", "Detailed"]
-Engine = Literal["Claude", "Rules"]
+Engine = Literal["Claude", "Gemini", "Rules"]
 Topic = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=80)]
 
 
@@ -153,6 +203,7 @@ class AiFeatures(ApiModel):
     plan_suggestions: bool
     grade_insights: bool
     proactive_tips: bool
+    advisor_assistant: bool
 
 
 class AiSources(ApiModel):
@@ -160,6 +211,12 @@ class AiSources(ApiModel):
     audits: bool
     grades: bool
     schedules: bool
+    knowledge: bool
+
+
+class AiGrounding(ApiModel):
+    mode: Literal["strict", "flexible"]
+    passages: Literal[3, 5, 8]
 
 
 class AiSettingsOut(ApiModel):
@@ -169,7 +226,11 @@ class AiSettingsOut(ApiModel):
     blocked_topics: list[str]
     engine: Engine
     daily_limit: int
+    daily_limit_advisor: int
+    grounding: AiGrounding
     claude_available: bool
+    gemini_available: bool
+    knowledge_documents: int
 
 
 class AiFeaturesPatch(ApiModel):
@@ -177,6 +238,7 @@ class AiFeaturesPatch(ApiModel):
     plan_suggestions: bool = None
     grade_insights: bool = None
     proactive_tips: bool = None
+    advisor_assistant: bool = None
 
 
 class AiSourcesPatch(ApiModel):
@@ -184,6 +246,12 @@ class AiSourcesPatch(ApiModel):
     audits: bool = None
     grades: bool = None
     schedules: bool = None
+    knowledge: bool = None
+
+
+class AiGroundingPatch(ApiModel):
+    mode: Literal["strict", "flexible"] = None
+    passages: Literal[3, 5, 8] = None
 
 
 class AiSettingsPatch(ApiModel):
@@ -194,11 +262,14 @@ class AiSettingsPatch(ApiModel):
     blocked_topics: Annotated[list[Topic], Field(max_length=30)] = None
     engine: Engine = None
     daily_limit: Annotated[int, Field(ge=1, le=500)] = None
+    daily_limit_advisor: Annotated[int, Field(ge=1, le=500)] = None
+    grounding: AiGroundingPatch = None
 
 
 class AiTestIn(ApiModel):
     question: Question
     student_id: int  # a student's user id (the /admin/users row id)
+    ask_as: Literal["student", "advisor"] = "student"  # spec 40: the advisor assistant about this student
     settings: AiSettingsPatch = AiSettingsPatch()
 
 

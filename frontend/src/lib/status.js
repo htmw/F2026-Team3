@@ -47,6 +47,11 @@ export const COURSE_TYPE_TONE = { Foundation: 'gray', Core: 'indigo', Elective: 
 // Admin integrations (spec 35): connection status pills.
 export const INTEGRATION_TONE = { Connected: 'teal', Off: 'gray', Error: 'pink', Degraded: 'amber' }
 
+// Knowledge base documents (spec 39).
+export const KNOWLEDGE_STATUS_TONE = {
+  Live: 'teal', Draft: 'amber', Scheduled: 'indigo', Processing: 'indigo', Failed: 'pink', Archived: 'gray', Expired: 'gray',
+}
+
 // Advisor dashboard (spec 20): risk level pills, approval request types and the caseload bars.
 export const RISK_TONE = { High: 'pink', Medium: 'amber', Low: 'gray' }
 export const ADVISEE_STATUS_TONE = { 'On track': 'teal', 'Needs attention': 'amber', Graduating: 'indigo', 'At risk': 'pink' }

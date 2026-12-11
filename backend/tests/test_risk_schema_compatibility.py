@@ -3,6 +3,7 @@ import os
 import unittest
 from datetime import datetime, timezone
 from unittest.mock import MagicMock, patch
+from types import SimpleNamespace
 
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
@@ -13,6 +14,8 @@ from sqlalchemy.pool import StaticPool
 from risk_mvp import service
 from risk_mvp.models import Link
 from risk_mvp.router import router, read_db
+from core.deps import get_current_advisor
+from core.errors import register_error_handlers
 
 
 class SchemaCompatibilityTests(unittest.TestCase):
@@ -22,6 +25,8 @@ class SchemaCompatibilityTests(unittest.TestCase):
         self.addCleanup(self.engine.dispose)
         # Intentionally create only the academic columns consumed by this service.
         with self.engine.begin() as conn:
+            conn.execute(text('CREATE TABLE advisor_student_assignments (student_id INTEGER PRIMARY KEY, advisor_id INTEGER, updated_at DATETIME)'))
+            conn.execute(text('INSERT INTO advisor_student_assignments VALUES (1, 1, NULL)'))
             conn.execute(text('CREATE TABLE students (student_id INTEGER PRIMARY KEY, name TEXT)'))
             conn.execute(text('CREATE TABLE courses (course_id INTEGER PRIMARY KEY, course_code TEXT, credits INTEGER)'))
             conn.execute(text('CREATE TABLE enrollments (enrollment_id INTEGER PRIMARY KEY, student_id INTEGER, course_id INTEGER, status TEXT, grade_points REAL, term TEXT)'))
@@ -35,7 +40,8 @@ class SchemaCompatibilityTests(unittest.TestCase):
             tables[name] = Table(name, metadata, autoload_with=self.engine)
             # Mirrors main additions without altering the physical demo schema.
             tables[name].append_column(Column('main_only_column', Integer))
-        tables['enrollments'].append_column(Column('section_id', Integer))
+        if 'section_id' not in tables['enrollments'].c:
+            tables['enrollments'].append_column(Column('section_id', Integer))
         self.patch = patch.object(service, 'T', tables)
         self.patch.start()
         self.addCleanup(self.patch.stop)
@@ -67,6 +73,8 @@ class SchemaCompatibilityTests(unittest.TestCase):
     def test_http_queries_do_not_return_503_for_unrelated_missing_columns(self):
         app = FastAPI()
         app.include_router(router)
+        register_error_handlers(app)
+        app.dependency_overrides[get_current_advisor] = lambda: SimpleNamespace(advisor_id=1)
         app.dependency_overrides[read_db] = lambda: self.db
         with TestClient(app) as client:
             response = client.get('/api/v1/research/database/students/1/insights')
@@ -89,7 +97,8 @@ class PostgreSQLSchemaCompatibilityTests(unittest.TestCase):
                   for name in ('students', 'enrollments', 'courses')}
         for table in tables.values():
             table.append_column(Column('main_only_column', Integer))
-        tables['enrollments'].append_column(Column('section_id', Integer))
+        if 'section_id' not in tables['enrollments'].c:
+            tables['enrollments'].append_column(Column('section_id', Integer))
         with Session(engine()) as db:
             enrollment = next(link.enrollment_id for link in db.scalars(select(Link))
                               if service.extract(db, link.enrollment_id, cutoff)['status'] == 'ready')
@@ -111,6 +120,8 @@ class ValidationDependencyTests(unittest.TestCase):
     def test_real_dependency_preserves_request_validation_errors(self):
         app = FastAPI()
         app.include_router(router)
+        register_error_handlers(app)
+        app.dependency_overrides[get_current_advisor] = lambda: SimpleNamespace(advisor_id=1)
         from database import get_db
         def mock_db():
             yield MagicMock()

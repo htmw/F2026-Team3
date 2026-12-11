@@ -30,6 +30,13 @@ const NOTIFY_TOGGLES = [
   ['weeklyDigest', 'Weekly digest', 'Monday morning summary of your caseload.'],
 ]
 
+// Early alerts (spec 41): how alerts about advisees reach you by email (the in-app notice always appears).
+const ALERT_OPTIONS = [
+  { value: 'instant', label: 'Right away' },
+  { value: 'daily', label: 'Daily summary' },
+  { value: 'off', label: 'In-app only' },
+]
+
 const APPROVAL_TOGGLES = [
   ['precheck', 'Run Acadmate pre-checks', 'Check plans against degree requirements before you review them.'],
   ['remindAfter3Days', 'Remind me about requests older than 3 days', 'Keeps response times down before registration.'],
@@ -175,6 +182,14 @@ function SettingsForm({ data }) {
             <SwitchRow key={key} id={`notify-${key}`} label={label} description={description} checked={draft.notify[key]}
               onChange={(next) => set('notify', key, next)} />
           ))}
+          <div className="flex flex-wrap items-center justify-between gap-3 border-t border-canvas py-3.5">
+            <div className="flex min-w-0 flex-col gap-[3px]">
+              <span className="text-sm font-semibold" id="notify-alerts-label">Early alerts</span>
+              <span className="text-[13px] text-muted">Falling grades, absences and missed work. The daily summary arrives at 07:00.</span>
+            </div>
+            <SegmentedTabs label="Early alerts" value={draft.notify.alerts ?? 'instant'} options={ALERT_OPTIONS}
+              onChange={(next) => set('notify', 'alerts', next)} />
+          </div>
         </div>
       </Card>
 

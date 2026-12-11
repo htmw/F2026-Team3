@@ -187,7 +187,9 @@ def systems(db: Session) -> list[dict]:
     courses = db.query(func.count(Course.course_id)).scalar()
     feeds = db.query(func.count(CalendarFeed.student_id)).scalar()
     year = catalog.catalog_year(db)
-    mail_status, mail_detail = mailer.health()
+    mail = db.get(Integration, "mail")
+    mail_status, mail_detail = (mailer.health() if mail and mail.enabled and mail.config
+                                else ("Off", "Not connected; email delivery is unavailable"))
     return [
         _csv_status(db),
         {"key": "catalog", "name": "Course catalog import", "detail": f"{year} catalog · "

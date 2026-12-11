@@ -6,6 +6,8 @@ from datetime import date
 
 from sqlalchemy.orm import Session
 
+from services.graduation import graduation_label, has_graduation_target
+
 from core.time import short_date, today
 from models import ApprovalRequest, Course, Enrollment, PlanItem, Program, ProgramRequirement, Student, Term
 from services.catalog import current_term, term_sort_key, terms_by_name
@@ -185,15 +187,15 @@ def _pct(part: float, whole: float) -> int:
 
 def graduation_term(db: Session, student: Student) -> Term | None:
     """The term that ends in the student's expected graduation ("May 2027" -> Spring 2027)."""
-    parts = (student.expected_graduation or "").split()
+    parts = (graduation_label(db, student) or "").split()
     if len(parts) != 2 or parts[0][:3] not in GRADUATION_SEASON or not parts[1].isdigit():
         return None
     return db.query(Term).filter(Term.season == GRADUATION_SEASON[parts[0][:3]], Term.year == int(parts[1])).first()
 
 
 def graduation_status(db: Session, student: Student, groups: list[Group], warn: bool) -> str:
-    if not student.expected_graduation:
-        return "Not set"
+    if not has_graduation_target(student):
+        return "Estimate at 9 credits each Spring/Fall; current courses must be passed"
     for group in groups:
         if group.requirement.requires_approval and any(row.item and row.item.status != "approved" for row in group.taken):
             return f"Pending {group.title.lower()} approval"
@@ -230,7 +232,7 @@ def stats(db: Session, student: Student, courses: list[Taken], groups: list[Grou
          "color": "violet", "note": doing_note},
         {"label": "Left after this term", "value": f"{left:g}", "pct": _pct(left, required), "warn": warn,
          "color": "amber", "note": remaining_text(remaining_groups(db, student, groups=groups))},
-        {"label": "Expected graduation", "value": student.expected_graduation or "—", "pct": grad_pct, "warn": False,
+        {"label": "Expected graduation", "value": graduation_label(db, student) or "—", "pct": grad_pct, "warn": False,
          "color": None, "note": graduation_status(db, student, groups, warn)},
     ]
 
@@ -278,13 +280,13 @@ def degree_audit(db: Session, student: Student) -> dict:
     subtitle = [program.program_name]
     if year:
         subtitle.append(f"catalog year {year}")
-    if student.expected_graduation:
-        subtitle.append(f"expected graduation {student.expected_graduation}")
+    if graduation_label(db, student):
+        subtitle.append(f"expected graduation {graduation_label(db, student)}")
     total = sum(group.needed for group in groups)
     return {
         "subtitle": " · ".join(subtitle),
         "requirements_subtitle": f"{program.program_name} · {total} courses · {float(program.total_required_credits):g} credits",
-        "graduation": {"label": student.expected_graduation or "—", "status": tiles[3]["note"]},
+        "graduation": {"label": graduation_label(db, student) or "—", "status": tiles[3]["note"]},
         "stats": tiles,
         "groups": [group_out(group) for group in groups],
         "alert": alert(db, student, groups),

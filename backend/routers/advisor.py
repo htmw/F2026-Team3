@@ -10,7 +10,7 @@ from database import get_db
 from models import Advisor
 from schemas.advisor import (AdviseesOut, AdvisorDashboardOut, AdvisorSettingsOut, AdvisorSettingsPatch, NoteIn, NoteOut,
                              RecordOut, ReportOut, SharedThreadsOut)
-from schemas.interventions import ( InterventionCreateIn, InterventionOut, InterventionPatchIn, InterventionsOut)
+from schemas.interventions import ( InterventionCreateIn, InterventionOut, InterventionPatchIn, InterventionsOut, SupportDraftOut, SupportDraftIn)
 from services import advisees, advisor_dashboard, advisor_reports, advisor_settings,interventions, student_record
 
 router = APIRouter(prefix="/api/v1/advisor", tags=["Advisor"])
@@ -81,6 +81,13 @@ def list_interventions(
             student_id,
         )
     }
+
+
+@router.post("/advisees/{student_id}/interventions/draft", response_model=SupportDraftOut)
+def draft_intervention(student_id: int, body: SupportDraftIn | None = None, advisor: Advisor = Depends(get_current_advisor),
+                       db: Session = Depends(get_db)):
+    from services.support_drafts import draft
+    return draft(db, advisor, student_id, selected=body.concern if body else None)
 
 
 @router.post(

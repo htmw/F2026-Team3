@@ -1,4 +1,5 @@
 """GET /students/me/dashboard (spec 10)."""
+from schemas.alerts import StudentAlertOut
 from schemas.base import ApiModel
 
 
@@ -96,4 +97,5 @@ class DashboardOut(ApiModel):
     study_hours: StudyHours
     today: Today
     tasks: list[Task]
+    academic_alerts: list[StudentAlertOut] = []  # spec 41: the student's own open early alerts (≤ 2)
     courses: list[CurrentCourse]

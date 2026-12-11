@@ -7,6 +7,8 @@ from datetime import timedelta
 
 from sqlalchemy.orm import Session
 
+from services.graduation import graduation_label, has_graduation_target
+
 from core.time import DAY_NAMES, day_label, today
 from models import Course, Enrollment, Program, StudySession, Student, User
 from services.academics import current_grade, gpa, points_for
@@ -37,6 +39,7 @@ def build_dashboard(db: Session, student: Student) -> dict:
         "recommendation": (next_term_recommendation, lambda: None),  # AI advisor (spec 13)
         "alert": (degree_alert, lambda: None),  # degree audit (spec 12)
         "tasks": (upcoming_tasks, list),  # assignments (spec 15)
+        "academic_alerts": (_academic_alerts, list),  # early alerts (spec 41)
     }
     payload = {}
     for key, (build, empty) in sections.items():
@@ -49,6 +52,12 @@ def build_dashboard(db: Session, student: Student) -> dict:
     return payload
 
 
+
+
+def _academic_alerts(db: Session, student: Student) -> list[dict]:
+    from services.early_alerts import service as early_alerts  # imported here: it imports the advisor modules
+
+    return early_alerts.student_alerts(db, student)
 
 
 def _enrollments(db: Session, student: Student):
@@ -155,9 +164,9 @@ def stats(db: Session, student: Student) -> list[dict]:
         credits,
         _attendance_stat(current),
         # Spec 23 (approvals) adds "Confirmed" / "Pending capstone approval".
-        {"key": "graduation", "label": "Expected graduation", "value": student.expected_graduation or "—",
-         "pill": "Planned", "tone": "indigo", "pct": credits["pct"], "warn": False,
-         "note": f"{remaining:g} credits to go"},
+        {"key": "graduation", "label": "Expected graduation", "value": graduation_label(db, student) or "—",
+         "pill": "Planned" if has_graduation_target(student) else "Estimate", "tone": "indigo", "pct": credits["pct"], "warn": False,
+         "note": f"{remaining:g} credits to go" if has_graduation_target(student) else "At 9 credits each Spring/Fall; current courses must be passed"},
     ]
 
 

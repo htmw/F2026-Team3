@@ -11,7 +11,8 @@ from models import Student, Term, User, UserPreference
 from services import audit
 
 DEFAULTS = {
-    "notify": {"deadlines": True, "messages": True, "suggestions": True, "weeklySummary": False, "sms": False},
+    "notify": {"deadlines": True, "messages": True, "suggestions": True, "weeklySummary": False, "sms": False,
+               "alerts": True},  # alerts: email me early alerts (spec 41); the in-app notice always appears
     "reminderTiming": "2 days before",
     "ai": {"useGrades": True, "useSchedule": True, "dashboardSuggestions": True, "shareWithAdvisor": False},
     "aiStyle": "Concise",
@@ -23,7 +24,8 @@ DEFAULTS = {
 STAFF_DEFAULTS = {
     **DEFAULTS,
     "bookings": {"autoConfirm": False, "bookDuringOfficeHours": False, "meetingLength": 30, "bookingWindowDays": 14},
-    "advisorNotify": {"newApproval": True, "booking": True, "messages": True, "weeklyDigest": False},
+    "advisorNotify": {"newApproval": True, "booking": True, "messages": True, "weeklyDigest": False,
+                      "alerts": "instant"},  # early alerts (spec 41): instant / daily / off (in-app only)
     "approvals": {"precheck": True, "remindAfter3Days": True},
 }
 DEFAULTS_BY_ROLE = {"student": DEFAULTS, "advisor": STAFF_DEFAULTS, "admin": STAFF_DEFAULTS}

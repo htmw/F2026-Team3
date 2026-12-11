@@ -5,11 +5,14 @@ from datetime import date, datetime, time, timedelta, timezone
 
 from sqlalchemy.orm import Session
 
+from services.graduation import graduation_label, has_graduation_target
+
 from core.time import day_label, local_zone, now, short_date, today
 from models import Advisor, AdvisorAvailability, ApprovalRequest, Meeting, Program, Student, User
 from services import approvals
 from services.advisees import grad_label, initials, levels, last_contact, short_name
 from services.catalog import current_term, next_term
+from services.early_alerts import service as early_alerts
 from services.preferences import GRADUATION_MONTHS
 
 QUEUE_LIMIT = 5
@@ -129,11 +132,12 @@ def today_meetings(db: Session, advisor: Advisor, day: date) -> dict:
 
 
 def graduation_buckets(db: Session, students: list[Student]) -> list[dict]:
-    labels = [f"{GRADUATION_MONTHS[t.season][:3]} {t.year}" for t in (current_term(db), next_term(db)) if t is not None]
+    day = today()
+    labels = [f"May {day.year}", f"Dec {day.year}"] if day.month <= 5 else [f"Dec {day.year}", f"May {day.year + 1}"]
     counts = {label: 0 for label in labels}
     later = 0
     for student in students:
-        label = grad_label(student.expected_graduation)
+        label = grad_label(graduation_label(db, student))
         if label in counts:
             counts[label] += 1
         else:
@@ -173,4 +177,5 @@ def build(db: Session, advisor: Advisor, day: date | None = None) -> dict:
         "caseload": [{"label": label, "n": counts[level], "tone": tone} for level, label, tone in CASELOAD],
         "graduation": graduation_buckets(db, students),
         "prechecks": approvals.prechecks_on(db, advisor),
+        "alerts": early_alerts.for_dashboard(db, advisor),
     }

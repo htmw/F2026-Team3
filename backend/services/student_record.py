@@ -4,6 +4,8 @@ from datetime import date, datetime, time, timedelta, timezone
 
 from sqlalchemy.orm import Session
 
+from services.graduation import graduation_label, has_graduation_target
+
 from core.deps import advisor_can_see
 from core.errors import ApiError, forbidden, not_found
 from core.time import local_zone, now, short_date, today
@@ -17,6 +19,7 @@ from services.assignments import on_time_rate
 from services.catalog import current_term, next_term
 from services.dashboard import gpa_status, gpa_summary
 from services.degree_audit import assign_groups, group_out, student_courses
+from services.early_alerts import service as early_alerts
 from services.meetings import FORMAT_LABELS
 
 UNDO_WINDOW = timedelta(minutes=10)
@@ -90,14 +93,14 @@ def stats(db: Session, student: Student, pending_plan: bool) -> list[dict]:
                         "note": f"{done} of {total} on time"}
 
     graduation = ({"tag": "Pending", "tone": "amber", "note": "If this plan is approved"} if pending_plan else
-                  {"tag": "Planned", "tone": "indigo", "note": f"{max(0.0, required - earned):g} credits to go"})
+                  {"tag": "Planned" if has_graduation_target(student) else "Estimate", "tone": "indigo", "note": f"{max(0.0, required - earned):g} credits to go" if has_graduation_target(student) else "At 9 credits each Spring/Fall; current courses must be passed"})
     return [
         {"label": "Cumulative GPA", "value": f"{cumulative:.2f}" if cumulative is not None else "—", "tag": gpa_tag,
          "tone": gpa_tone, "note": gpa_note},
         {"label": "Credits", "value": f"{earned:g} / {required:g}", "tag": f"{pct}%", "tone": "indigo",
          "note": f"{doing:g} in progress · {left:g} left after {term.season if term else 'this term'}"},
         on_time_tile,
-        {"label": "Expected graduation", "value": student.expected_graduation or "—", **graduation},
+        {"label": "Expected graduation", "value": graduation_label(db, student) or "—", **graduation},
     ]
 
 
@@ -254,7 +257,7 @@ def activity(db: Session, student: Student, shared_ai: bool, limit: int = ACTIVI
         score = f" ({submission.score_text})" if submission.score_text else ""
         entries.append((submission.submitted_at, f"Completed {assignment.title}{score}."))
     if shared_ai:
-        threads = (db.query(AiThread).filter(AiThread.student_id == student.student_id)
+        threads = (db.query(AiThread).filter(AiThread.user_id == student.user_id)  # their own threads, not advisors'
                    .order_by(AiThread.updated_at.desc()).limit(limit))
         for thread in threads:
             entries.append((thread.updated_at, f"Asked Acadmate: “{thread.title}”"))
@@ -277,6 +280,7 @@ def record(db: Session, advisor: Advisor, student_id: int) -> dict:
         "notes": notes(db, student, viewer),
         "activity": activity(db, student, shared_ai),
         "aiShared": shared_ai,
+        "alerts": early_alerts.for_record(db, student),
     }
 
 

@@ -47,11 +47,27 @@ class BrandingOut(ApiModel):
     accent: str
 
 
+class AlertsOut(ApiModel):
+    enabled: bool
+    gpa_drop: float
+    missed_count: int
+    missed_days: int
+    absence_count: int
+    attendance_pct: int
+    min_sessions: int
+    grade_drop: int
+    grade_drop_days: int
+    grade_floor: int
+    notify_students: bool
+    email_advisors: bool
+
+
 class SettingsOut(ApiModel):
     institution: InstitutionOut
     security: SecurityOut
     retention: RetentionOut
     branding: BrandingOut
+    alerts: AlertsOut
     demo_mode: bool
 
 
@@ -91,11 +107,28 @@ class BrandingPatch(_Patch):
         return value.upper() if isinstance(value, str) else value
 
 
+class AlertsPatch(_Patch):
+    """Early alerts (spec 41); the ranges match the admin settings form."""
+    enabled: bool = None
+    gpa_drop: Annotated[float, Field(ge=0.1, le=2.0)] = None
+    missed_count: Annotated[int, Field(ge=1, le=10)] = None
+    missed_days: Annotated[int, Field(ge=3, le=30)] = None
+    absence_count: Annotated[int, Field(ge=0, le=20)] = None  # 0 = off
+    attendance_pct: Annotated[int, Field(ge=50, le=95)] = None
+    min_sessions: Annotated[int, Field(ge=1, le=20)] = None
+    grade_drop: Annotated[int, Field(ge=5, le=30)] = None
+    grade_drop_days: Annotated[int, Field(ge=7, le=28)] = None
+    grade_floor: Annotated[int, Field(ge=50, le=80)] = None
+    notify_students: bool = None
+    email_advisors: bool = None
+
+
 class SettingsPatch(_Patch):
     institution: InstitutionPatch = None
     security: SecurityPatch = None
     retention: RetentionPatch = None
     branding: BrandingPatch = None
+    alerts: AlertsPatch = None
 
 
 class DemoResetOut(ApiModel):

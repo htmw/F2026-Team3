@@ -4,6 +4,7 @@ from copy import deepcopy
 from types import SimpleNamespace
 
 import anthropic
+import httpx
 import pytest
 
 from conftest import login
@@ -12,10 +13,11 @@ from database import SessionLocal
 from models import AiFlag, AiMessage, Student
 from seed_data import PLAN_SOURCES
 from services import ai
-from services.ai import claude_engine, recommend
+from services.ai import claude_engine, gemini_engine, recommend
 from services.ai import settings as ai_config
 from services.ai.rules_engine import FALLBACK
 from test_foundation import assert_envelope
+from test_ai_rag import drop_new_threads  # noqa: F401; isolate quotas and new threads
 
 BASE = "/api/v1/students/me/ai"
 AMARA = "amara.okafor@pac.edu"
@@ -24,6 +26,7 @@ AMARA = "amara.okafor@pac.edu"
 @pytest.fixture(autouse=True)
 def no_api_key(monkeypatch):
     monkeypatch.setattr(settings, "ANTHROPIC_API_KEY", None)
+    monkeypatch.setattr(settings, "GEMINI_API_KEY", None)
 
 
 @pytest.fixture
@@ -63,7 +66,8 @@ def test_context(client, new_student):
     assert data["program"] == "M.S. Computer Science"
     assert data["progress"] == "21 credits earned · 9 in progress"
     assert data["goal"] == "Graduate May 2027" and data["preferences"] == ["Evening classes"]
-    assert data["sources"] == ["Degree audit", "Grades", "Course catalog", "Schedule"]
+    assert data["sources"] == ["Degree audit", "Grades", "Course catalog", "Schedule", "Knowledge base"]
+    assert data["knowledge"]["on"] and data["knowledge"]["documents"] >= 4
     assert data["advisor"] == {"id": 201, "name": "Dr. Sarah Smith"}
     assert data["nextMeeting"] == {"date": "2026-10-01", "time": "15:00"} and data["retention"] == "1 year" and len(data["prompts"]) == 3
 
@@ -72,7 +76,8 @@ def test_context(client, new_student):
     assert fresh["remainingToday"] == 25 and fresh["preferences"] == [] and fresh["advisor"] is None
 
 
-def test_context_engine_claude_needs_key(client, monkeypatch):
+def test_context_engine_claude_needs_key(client, monkeypatch, ai_settings):
+    ai_settings["engine"] = "Claude"
     login(client, AMARA)
     monkeypatch.setattr(settings, "ANTHROPIC_API_KEY", "test-key")
     assert client.get(f"{BASE}/context").json()["engine"] == "Claude"
@@ -99,7 +104,7 @@ def test_plan_and_what_if(client):
     assert data["thread"]["title"] == "Plan my Spring 2027 semester. I prefer evening classes."
     question, reply = data["messages"]
     assert question["role"] == "user" and reply["role"] == "assistant" and reply["kind"] == "answer"
-    assert reply["text"] == "Here's a plan that finishes your degree in May 2027 with every class in the evening:"
+    assert reply["text"] == "These Spring 2027 courses could cover your remaining requirements, subject to advisor review and registration checks with every class in the evening:"
     assert reply["planTerm"] == "Spring 2027"
     assert [(row["code"], row["meta"], row["fulfills"]) for row in reply["plan"]] == [
         ("CS 691", "Mon 18:10–20:55", "Capstone"), ("CS 680", "Wed 18:10–20:55", "Elective 5 of 5")]
@@ -202,7 +207,8 @@ def test_ownership_and_delete(client, db, new_student):
     assert flag.message_id is None and flag.answer == reply["text"]
 
 
-def test_claude_reply_is_validated(client, db, monkeypatch):
+def test_claude_reply_is_validated(client, db, monkeypatch, ai_settings):
+    ai_settings["engine"] = "Claude"
     monkeypatch.setattr(settings, "ANTHROPIC_API_KEY", "test-key")
     def fake(db_, student, text, ctx, history):
         return {"kind": "answer", "text": "Here's what I suggest.", "input_tokens": 120, "output_tokens": 40,
@@ -217,7 +223,8 @@ def test_claude_reply_is_validated(client, db, monkeypatch):
     assert stored.engine == "Claude" and stored.input_tokens == 120 and stored.output_tokens == 40
 
 
-def test_claude_failures_fall_back_to_rules(client, db, monkeypatch):
+def test_claude_failures_fall_back_to_rules(client, db, monkeypatch, ai_settings):
+    ai_settings["engine"] = "Claude"
     monkeypatch.setattr(settings, "ANTHROPIC_API_KEY", "test-key")
     login(client, AMARA)
 
@@ -236,7 +243,8 @@ def test_claude_failures_fall_back_to_rules(client, db, monkeypatch):
     assert ask(client, "Hello")["text"] == FALLBACK
 
 
-def test_claude_engine_tools(client, db, monkeypatch):
+def test_claude_engine_tools(client, db, monkeypatch, ai_settings):
+    ai_settings["engine"] = "Claude"
     """Runs claude_engine.answer() against a fake client: checks the request and that the plan comes from propose_plan."""
     seen = {}
 
@@ -261,13 +269,73 @@ def test_claude_engine_tools(client, db, monkeypatch):
     assert seen["cache_control"] == {"type": "ephemeral"}
     assert [tool.to_dict()["name"] for tool in seen["tools"]] == [
         "get_degree_audit", "search_catalog", "get_course_sections", "check_prerequisites",
-        "get_transcript", "get_schedule", "propose_plan"]
+        "get_transcript", "get_schedule", "search_knowledge_base", "propose_plan"]
     assert seen["messages"][-1]["content"].startswith("Plan my Spring 2027 semester\n\n(Today is 2026-10-01.")
     assert reply["text"] == "Take CS 691 and CS 680 in Spring."
     assert [(row["code"], row["fulfills"]) for row in reply["plan"]] == [("CS 691", "Capstone"), ("CS 680", "Electives")]
     assert reply["follow"] == "Your capstone needs pre-approval."
     assert reply["sources"] == ["Degree audit · updated today", "Spring 2027 schedule"]
     assert db.get(AiMessage, reply["id"]).input_tokens == 80
+
+
+def test_gemini_engine_tools(client, db, monkeypatch, ai_settings):
+    """Real tool dispatch/preprocessing and plan validation, with only transport substituted."""
+    ai_settings["engine"] = "Gemini"
+    from google.genai import types
+    seen = {}
+    calls = 0
+    def generate_content(**kwargs):
+        nonlocal calls
+        calls += 1
+        if calls == 1:
+            seen.update(kwargs)
+            seen['contents'] = list(kwargs['contents'])
+            return types.GenerateContentResponse(candidates=[types.Candidate(content=types.Content(role='model', parts=[
+                types.Part(function_call=types.FunctionCall(name='get_degree_audit', args={})),
+                types.Part(function_call=types.FunctionCall(name='propose_plan', args={
+                    'term':'Spring 2027','course_codes':['CS 691','CS 680','CS 999'],
+                    'notes':'Your capstone needs pre-approval.'}))]), finish_reason='STOP')],
+                usage_metadata=types.GenerateContentResponseUsageMetadata(prompt_token_count=50,candidates_token_count=20))
+        assert len(kwargs['contents'][-1].parts) == 2
+        return types.GenerateContentResponse(candidates=[types.Candidate(content=types.Content(role='model',
+            parts=[types.Part.from_text(text='Take CS 691 and CS 680 in Spring.')]),finish_reason='STOP')],
+            usage_metadata=types.GenerateContentResponseUsageMetadata(prompt_token_count=30,candidates_token_count=20))
+    fake = SimpleNamespace(models=SimpleNamespace(generate_content=generate_content))
+    monkeypatch.setattr(gemini_engine, 'client', lambda: fake)
+    monkeypatch.setattr(settings, 'GEMINI_API_KEY', 'test-key')
+    login(client, AMARA)
+    reply = ask(client, 'Plan my Spring 2027 semester')
+    assert seen['model'] == settings.GEMINI_MODEL
+    assert seen['config'].automatic_function_calling.disable is True
+    assert [tool.name for tool in seen['config'].tools[0].function_declarations] == [
+        'get_degree_audit','search_catalog','get_course_sections','check_prerequisites',
+        'get_transcript','get_schedule','search_knowledge_base','propose_plan']
+    assert seen['contents'][-1].parts[0].text.startswith('Plan my Spring 2027 semester\n\n(Today is 2026-10-01.')
+    assert reply['text'] == 'Take CS 691 and CS 680 in Spring.'
+    assert [(row['code'],row['fulfills']) for row in reply['plan']] == [('CS 691','Capstone'),('CS 680','Electives')]
+    assert reply['follow'] == 'Your capstone needs pre-approval.'
+    assert reply['sources'] == ['Degree audit · updated today','Spring 2027 schedule']
+    assert db.get(AiMessage,reply['id']).input_tokens == 80
+
+
+def test_gemini_failures_fall_back_to_rules(client, db, monkeypatch, ai_settings):
+    monkeypatch.setattr(settings, "GEMINI_API_KEY", "test-key")
+    ai_settings["engine"] = "Gemini"
+    login(client, AMARA)
+
+    def broken(*args):
+        raise RuntimeError("API unavailable")
+    monkeypatch.setattr(gemini_engine, "answer", broken)
+    reply = ask(client, "Hello")
+    assert reply["text"] == FALLBACK and db.get(AiMessage, reply["id"]).engine == "Rules"
+
+    def slow(*args):
+        raise httpx.ReadTimeout("timed out")
+    monkeypatch.setattr(gemini_engine, "answer", slow)
+    assert ask(client, "Hello")["text"] == f"{FALLBACK}\n\n{ai.SLOW_NOTE}"
+
+    monkeypatch.setattr(gemini_engine, "answer", lambda *args: None)  # blocked or empty answer
+    assert ask(client, "Hello")["text"] == FALLBACK
 
 
 def test_dashboard_recommendation(client):

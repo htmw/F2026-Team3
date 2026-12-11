@@ -4,8 +4,10 @@ from collections import defaultdict
 from dataclasses import dataclass, field
 from datetime import date, datetime, time, timedelta, timezone
 
-from sqlalchemy import func
+from sqlalchemy import and_, func, or_
 from sqlalchemy.orm import Session
+
+from services.graduation import graduation_label, has_graduation_target
 
 from core.time import local_zone, now, short_date, today
 from models import (Advisor, AdvisorStudentAssignment, ApprovalRequest, Assignment, AssignmentSubmission, Conversation,
@@ -13,8 +15,9 @@ from models import (Advisor, AdvisorStudentAssignment, ApprovalRequest, Assignme
 from services.academics import gpa
 from services.catalog import current_term, next_term, term_sort_key, terms_by_name
 from services.degree_audit import GRADUATION_SEASON
+from services.early_alerts import rules
 
-GPA_DROP = 0.4
+GPA_DROP = 0.4  # defaults only: the live thresholds are settings.get(db, "alerts") (spec 41)
 MISSED_DAYS = 14
 MISSED_LIMIT = 3
 INACTIVE_DAYS = 21
@@ -60,10 +63,17 @@ class RiskContext:
     pending: dict[int, list[ApprovalRequest]] = field(default_factory=dict)
     last_sign_in: dict[int, datetime | None] = field(default_factory=dict)
     has_next_plan: set[int] = field(default_factory=set)
+    # Early alerts (spec 41)
+    cfg: dict = field(default_factory=dict)                              # settings.get(db, "alerts")
+    gpa_terms: dict[int, list[tuple[str, float]]] = field(default_factory=dict)  # (term name, GPA), oldest first
+    courses: dict[int, list[rules.CourseFacts]] = field(default_factory=dict)
+    term_key: object = None                                              # the current term's id (fingerprints)
 
 
-def risk_context(db: Session, students: list[Student]) -> RiskContext:
-    ctx = RiskContext()
+def risk_context(db: Session, students: list[Student], cfg: dict | None = None, day: date | None = None) -> RiskContext:
+    from services import settings  # imported here: settings is imported early by catalog
+
+    ctx = RiskContext(cfg=cfg or settings.get(db, "alerts"))
     ids = [s.student_id for s in students]
     if not ids:
         return ctx
@@ -79,13 +89,17 @@ def risk_context(db: Session, students: list[Student]) -> RiskContext:
     for student_id in ids:
         ordered = sorted(by_term[student_id], key=lambda name: term_sort_key(name, terms))
         ctx.term_gpas[student_id] = [gpa(by_term[student_id][name]) for name in ordered]
+        ctx.gpa_terms[student_id] = [(name, value) for name, value in zip(ordered, ctx.term_gpas[student_id])
+                                     if value is not None]
         ctx.cumulative[student_id] = gpa([row for name in ordered for row in by_term[student_id][name]])
 
     current = now()
     missed = (db.query(AssignmentSubmission.student_id, func.count())
               .join(Assignment, Assignment.id == AssignmentSubmission.assignment_id)
-              .filter(AssignmentSubmission.student_id.in_(ids), AssignmentSubmission.status.in_(("todo", "in_progress")),
-                      Assignment.due_at < current, Assignment.due_at >= current - timedelta(days=MISSED_DAYS))
+              .filter(AssignmentSubmission.student_id.in_(ids),
+                      or_(AssignmentSubmission.status.in_(("todo", "in_progress")),  # open, or flagged missing by the LMS
+                          and_(AssignmentSubmission.lms_missing.is_(True), AssignmentSubmission.status != "graded")),
+                      Assignment.due_at < current, Assignment.due_at >= current - timedelta(days=ctx.cfg["missedDays"]))
               .group_by(AssignmentSubmission.student_id))
     ctx.missed = dict(missed.all())
 
@@ -100,6 +114,10 @@ def risk_context(db: Session, students: list[Student]) -> RiskContext:
     for s in students:
         times = [t for t in (sessions.get(s.user_id), ctx.users[s.student_id].last_login_at) if t is not None]
         ctx.last_sign_in[s.student_id] = max(times) if times else None
+
+    term = current_term(db)
+    ctx.term_key = term.id if term is not None else None
+    ctx.courses = rules.course_facts(db, ids, ctx.cfg, day or today())
 
     upcoming = next_term(db)
     if upcoming is not None:
@@ -133,15 +151,23 @@ def risk_for(student: Student, ctx: RiskContext) -> tuple[str, str | None]:
     pending = ctx.pending.get(student.student_id, [])
     drop = next((r for r in pending if _drops_below_full_time(r)), None)
 
-    if len(term_gpas) >= 2 and term_gpas[-2] - term_gpas[-1] >= GPA_DROP - 1e-9:
+    cfg = ctx.cfg or {"gpaDrop": GPA_DROP, "missedCount": MISSED_LIMIT, "missedDays": MISSED_DAYS}
+    if len(term_gpas) >= 2 and term_gpas[-2] - term_gpas[-1] >= cfg["gpaDrop"] - 1e-9:
         before, after = f"{term_gpas[-2]:.1f}", f"{term_gpas[-1]:.1f}"
         tail = f" and {first} asked to drop a course" if drop else ""
         return "High", f"Term GPA fell from {before} to {after}{tail}."
     missed = ctx.missed.get(student.student_id, 0)
-    if missed >= MISSED_LIMIT:
-        return "High", f"{first} missed {missed} deadlines in the last two weeks."
+    if missed >= cfg["missedCount"]:
+        return "High", f"{first} missed {missed} deadlines {rules.window_phrase(cfg['missedDays'])}."
+    courses = rules.course_conditions(student.student_id, first, ctx.courses.get(student.student_id, []), cfg)         if ctx.cfg else []
+    high = next((c for c in courses if c.level == "High"), None)
+    if high is not None:
+        return "High", high.message
     if drop:
         return "High", f"{first} asked to drop a course, which leaves {drop.payload['creditsAfter']} credits."
+    medium = next((c for c in courses if c.level == "Medium"), None)
+    if medium is not None:
+        return "Medium", medium.message
 
     last = ctx.last_sign_in.get(student.student_id)
     if (last is None or last < now() - timedelta(days=INACTIVE_DAYS)) and student.student_id not in ctx.has_next_plan:
@@ -291,7 +317,7 @@ def caseload(db: Session, advisor: Advisor, day: date | None = None) -> tuple[li
         program = programs.get(student.program_id)
         required = float(program.total_required_credits) if program else 0.0
         earned, doing = credits.get(student.student_id, (0.0, 0.0))
-        graduating = is_graduating(student.expected_graduation, earned, doing, required, terms)
+        graduating = is_graduating(graduation_label(db, student), earned, doing, required, terms)
         cumulative = ctx.cumulative.get(student.student_id)
         user = ctx.users.get(student.student_id)
         rows.append({
@@ -302,7 +328,7 @@ def caseload(db: Session, advisor: Advisor, day: date | None = None) -> tuple[li
             "status": status_for(level, graduating), "risk": level,
             "flag": flag_for(level, risk_flag, ctx.pending.get(student.student_id, []), graduating),
             "next": next_meeting_label(meetings.get(student.student_id), day),
-            "graduates": grad_label(student.expected_graduation),
+            "graduates": grad_label(graduation_label(db, student)),
             "_sort": ((user.last_name if user and user.last_name else student.name.split()[-1]).casefold(), student.name),
             "_student": student,
             "_riskFlag": risk_flag,

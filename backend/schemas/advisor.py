@@ -6,6 +6,7 @@ from typing import Annotated, Literal
 from pydantic import ConfigDict, StringConstraints
 
 from schemas.approvals import Comment
+from schemas.alerts import AlertOut
 from schemas.base import ApiModel
 
 
@@ -83,6 +84,7 @@ class AdvisorDashboardOut(ApiModel):
     caseload: list[CaseloadOut]
     graduation: list[GradBucketOut]
     prechecks: bool  # spec 27 "Run Acadmate pre-checks"; off: never disable quick Approve, hide the check line
+    alerts: list[AlertOut] = []  # spec 41: open early alerts, newest first (≤ 5)
 
 
 class AdviseeTabOut(ApiModel):
@@ -206,6 +208,7 @@ class RecordOut(ApiModel):
     notes: list[NoteOut]
     activity: list[ActivityOut]
     ai_shared: bool
+    alerts: list[AlertOut] = []  # spec 41: unresolved alerts, then the last few resolved
 
 
 class ReportTermOut(ApiModel):
@@ -269,6 +272,7 @@ class AdvisorNotifyOut(ApiModel):
     booking: bool
     messages: bool
     weekly_digest: bool
+    alerts: Literal["instant", "daily", "off"]
 
 
 class AdvisorApprovalsOut(ApiModel):
@@ -292,6 +296,7 @@ class AdvisorNotifyPatch(_StrictIn):
     booking: bool | None = None
     messages: bool | None = None
     weekly_digest: bool | None = None
+    alerts: Literal["instant", "daily", "off"] | None = None
 
 
 class AdvisorApprovalsPatch(_StrictIn):

@@ -22,7 +22,7 @@ import secrets
 import sys
 from datetime import date, datetime, time, timedelta, timezone
 
-from sqlalchemy import Integer, text
+from sqlalchemy import Integer, func, text
 from sqlalchemy.orm import Session
 
 from core.security import hash_password, sha256_hex
@@ -48,6 +48,8 @@ from models import (
     Enrollment,
     PlanItem,
     GradeItem,
+    GradeSnapshot,
+    StudentAlert,
     StudySession,
     Term,
     AdvisorStudentAssignment,
@@ -239,7 +241,7 @@ def seed_ai(db: Session) -> None:
         (704, "Capstone topic ideas", datetime(2026, 8, 28, 16, 12, tzinfo=timezone.utc)),
     ]
     for thread_id, title, at in threads:
-        db.add(AiThread(id=thread_id, student_id=101, title=title, created_at=at, updated_at=at))
+        db.add(AiThread(id=thread_id, user_id=1, student_id=101, title=title, created_at=at, updated_at=at))
     db.flush()
 
     first = current - timedelta(hours=2)
@@ -280,7 +282,7 @@ def seed_ai(db: Session) -> None:
     ]
     db.add_all(messages)
     db.flush()
-    db.add(AiFlag(id=901, message_id=808, student_id=101, question=messages[6].text, answer=messages[7].text,
+    db.add(AiFlag(id=901, message_id=808, student_id=101, user_id=1, question=messages[6].text, answer=messages[7].text,
                   issue="My advisor said internships can count for 3 elective credits.", source="student", status="Open",
                   created_at=threads[2][2] + timedelta(minutes=5)))
     db.flush()
@@ -574,7 +576,8 @@ def seed_overview(db: Session) -> None:
     ]
     message_id = 811
     for thread_id, student_id, title, pairs in threads:
-        db.add(AiThread(id=thread_id, student_id=student_id, title=title, created_at=start, updated_at=start))
+        owner = db.query(Student.user_id).filter(Student.student_id == student_id).scalar()
+        db.add(AiThread(id=thread_id, user_id=owner, student_id=student_id, title=title, created_at=start, updated_at=start))
         db.flush()
         for question, answer, kind, rating in pairs:
             db.add(AiMessage(id=message_id, thread_id=thread_id, role="user", text=question, created_at=start))
@@ -844,6 +847,60 @@ def seed_advisor_messages(db: Session) -> None:
     db.flush()
 
 
+def seed_alerts(db: Session) -> None:
+    """Early alerts (spec 41): Marcus misses 4 of 10 CS 608 classes (enrollment 347) and his term GPA fell; Lina's
+    CS 630 score (enrollment 350) fell from 88% to 76% in two weeks next to her 3 missed deadlines; Elena has an old
+    resolved alert. Alerts 2501-2505 are built with the real rules, so evaluate() on the seed changes nothing."""
+    from services import advisees
+    from services.early_alerts import rules
+
+    marcus_cs608 = db.get(Enrollment, 347)
+    marcus_cs608.sessions_held, marcus_cs608.absences = 10, 4
+    db.add_all([
+        GradeItem(id=615, enrollment_id=350, label="Labs", weight=15, score=80, sort=1),
+        GradeItem(id=616, enrollment_id=350, label="Problem sets", weight=15, score=72, sort=2),
+        GradeItem(id=617, enrollment_id=350, label="Final exam", weight=70, due_date=date(2026, 12, 15), sort=3),
+        GradeSnapshot(id=2601, enrollment_id=350, day=today() - timedelta(days=14), score=88),
+        GradeSnapshot(id=2602, enrollment_id=350, day=today(), score=76),
+    ])
+    db.flush()
+
+    students = [db.get(Student, 108), db.get(Student, 109)]
+    ctx = advisees.risk_context(db, students)
+    found = {}
+    for student in students:
+        user = ctx.users[student.student_id]
+        for cond in rules.conditions(student.student_id, user.preferred_name or user.first_name,
+                                     gpa_terms=ctx.gpa_terms[student.student_id],
+                                     missed=ctx.missed.get(student.student_id, 0), term_key=ctx.term_key,
+                                     courses=ctx.courses.get(student.student_id, []), cfg=ctx.cfg,
+                                     helper="Need help? Message Dr. Sarah Smith or book a meeting."):
+            found[cond.kind, student.student_id] = cond
+    rows = [  # (id, kind, student, status, days ago raised)
+        (2501, "absences", 108, "open", 1),
+        (2502, "gpa_drop", 108, "open", 5),
+        (2503, "missed_work", 109, "open", 2),
+        (2504, "course_grade_drop", 109, "acknowledged", 3),
+    ]
+    for id_, kind, student_id, status, days_ago in rows:
+        cond = found[kind, student_id]
+        raised = _local_at(days_ago, 7, 0)
+        db.add(StudentAlert(id=id_, student_id=student_id, advisor_id=201, kind=kind, level=cond.level,
+                            fingerprint=cond.fingerprint, course_id=cond.course_id, enrollment_id=cond.enrollment_id,
+                            message=cond.message, details={**cond.details, "studentText": cond.student_text},
+                            status=status, created_at=raised, updated_at=raised, notified_at=raised,
+                            acknowledged_by=2 if status == "acknowledged" else None,
+                            acknowledged_at=_local_at(days_ago - 1, 9, 15) if status == "acknowledged" else None))
+    db.add(StudentAlert(id=2505, student_id=112, advisor_id=201, kind="course_failing", level="High",
+                        fingerprint="course_failing:112:history", course_id=12,
+                        message="Elena is at 66% (D) in CS 510.", details={"score": 66, "code": "CS 510"},
+                        status="resolved", created_at=_local_at(40, 7, 0), updated_at=_local_at(30, 10, 0),
+                        notified_at=_local_at(40, 7, 0), resolved_at=_local_at(30, 10, 0), resolution="talked"))
+    db.add(AdvisorNote(id=1902, student_id=109, author_id=2, created_at=_local_at(2, 9, 15),
+                       text="Lina says the CS 630 labs clash with her new work shift. Checking a section swap."))
+    db.flush()
+
+
 def seed_advisor_meetings(db: Session) -> None:
     """Spec 24: Dr. Smith's agenda with his advisees (1508-1511 confirmed today and next week) and two booking
     requests (1512 Lina, 1513 Jonah) next to Amara's 1502 and 1507."""
@@ -890,12 +947,195 @@ def seed(db: Session) -> None:
     seed_overview(db)
     seed_advisees(db)
     seed_advisor_messages(db)
+    seed_alerts(db)
     seed_student_record(db)
     seed_advisor_meetings(db)
     seed_integrations(db)
     seed_audit(db)
     reset_sequences(db)
+    seed_knowledge(db)
+    seed_rag(db)
+    reset_sequences(db)
 
+
+# --- AI answers from the knowledge base (spec 40) ----------------------------------------------------------------------
+# Thread 708: Amara's GPA question answered from the policies (2401); thread 709: Dr. Smith's outreach question
+# answered from the advisor-only playbook (2404). Built with the real retrieval and the Rules engine's quoting.
+
+def seed_rag(db: Session) -> None:
+    from services.ai import citations, retrieval, rules_engine
+    at = datetime(2026, 8, 20, 15, 0, tzinfo=timezone.utc)  # older than Amara's other threads, so they stay on top
+    rows = [(708, 1, 101, "student", "What happens if my GPA drops below 3.0?", 851),
+            (709, 2, None, "advisor", "What are the steps for at-risk outreach?", 853)]
+    for thread_id, user_id, student_id, role, question, message_id in rows:
+        if db.get(AiThread, thread_id) is not None:
+            continue
+        registry = retrieval.prefetch(db, question, [], retrieval.audience_for(role), 5)
+        if not registry.items:
+            continue
+        result = rules_engine.knowledge_answer(question, {"registry": registry})
+        text, cited = citations.resolve(result["text"], registry)
+        db.add(AiThread(id=thread_id, user_id=user_id, student_id=student_id, title=question[:80],
+                        created_at=at, updated_at=at))
+        db.flush()
+        db.add(AiMessage(id=message_id, thread_id=thread_id, role="user", text=question, created_at=at))
+        db.add(AiMessage(id=message_id + 1, thread_id=thread_id, role="assistant", engine="Rules", kind="answer",
+                         text=text, payload={"sources": ["Knowledge base"], "citations": cited},
+                         created_at=at + timedelta(seconds=4)))
+    db.flush()
+
+
+# --- knowledge base (spec 39) ----------------------------------------------------------------------------------------
+# Invented documents. Their facts match the rest of the seed: full time = 9 credits, good standing = GPA 3.0,
+# CS 691 needs advisor approval, the capstone form is due 14 days before registration opens.
+
+KNOWLEDGE_POLICIES = """# Graduate Academic Policies 2026-27
+
+These policies apply to every graduate student of the university from the Fall 2026 term.
+
+## Enrollment status
+
+### Full-time and part-time study
+A graduate student is full time when registered for at least 9 credits in a fall or spring term. Students
+registered for fewer than 9 credits are part time. International students and students with assistantships
+must stay full time unless the Graduate School approves a reduced course load.
+
+### Credit limit
+Graduate students may register for up to 12 credits per term. Registering for 13 credits or more needs the
+written approval of the student's academic advisor and the program director, and is only granted to students
+in good academic standing.
+
+## Academic standing
+
+### Good standing
+A student is in good academic standing while their cumulative GPA is 3.0 or higher. Only courses taken for a
+letter grade count toward the GPA.
+
+### Academic probation
+A graduate student whose cumulative GPA falls below 3.0 is placed on academic probation for the next term.
+While on probation the student must meet their advisor before registering, may take at most 9 credits, and
+must raise the cumulative GPA to 3.0 within two terms. A student who does not return to good standing after
+two terms on probation may be dismissed from the program.
+
+### Repeating a course
+A course with a grade below B- may be repeated once. Both grades stay on the transcript, but only the second
+grade counts in the GPA.
+
+## Grades and incompletes
+
+### Incomplete grades
+An instructor may give an Incomplete (I) when a student has finished most of the coursework but cannot finish
+the rest for reasons beyond their control. The remaining work must be finished by the end of the next term;
+otherwise the Incomplete becomes an F.
+
+## Adding, dropping and withdrawing
+
+### Add and drop deadlines
+Courses may be added until the term's last add date and dropped without a record until the last drop date, both
+shown in the academic calendar. Dropping below full time needs the advisor's approval.
+
+### Withdrawal
+After the drop deadline a student may withdraw from a course with a grade of W until two weeks before the last
+day of classes. A W does not count in the GPA but does count toward attempted credits.
+
+## Academic integrity
+Plagiarism, unauthorized collaboration and submitting work done by someone else, including unacknowledged AI
+generated text, are violations of academic integrity. A first violation results in a failing grade for the work
+and a report to the Graduate School; a second violation may lead to dismissal.
+"""
+
+KNOWLEDGE_CAPSTONE = """# Capstone and Thesis Guide
+
+## Who takes the capstone
+Students in the Computer Science MS complete CS 691 Capstone Project in their final or second-to-last term.
+CS 691 needs advisor approval before registration.
+
+## Prerequisites
+Students must have completed CS 600 Software Engineering and CS 620 Database Management Systems before starting
+CS 691.
+
+## Capstone proposal form
+The capstone proposal form is due 14 days before registration opens for the term in which the student takes
+CS 691. The form names the project topic, a faculty supervisor, a one-paragraph summary and the planned
+deliverables. The advisor reviews the form in Acadmate and approves it or requests changes.
+
+## Assessment
+The capstone is graded on the proposal (10 %), a mid-term review (20 %), the final report (40 %) and a public
+presentation (30 %). A grade of B or higher is needed to graduate.
+"""
+
+KNOWLEDGE_PLAYBOOK = """# Advising Playbook: At-Risk Outreach
+
+This guide is for academic advisors only. Do not forward it to students.
+
+## When to reach out
+Contact an advisee within two business days when Acadmate flags them as high risk: a term GPA drop of 0.5 or
+more, three or more missed deadlines in two weeks, or a request to drop below full time.
+
+## Steps for at-risk outreach
+1. Send a short, supportive message in Acadmate and offer two meeting times in the next week.
+2. In the meeting, review the degree audit and current course grades together.
+3. Agree on one or two concrete actions, such as tutoring, a reduced course load or an instructor meeting.
+4. Record a private note in the student record with the agreed actions and a follow-up date.
+5. Refer the student to the counseling center or the international students office when the issue is outside
+   academic advising.
+
+## Follow-up
+Check in again within three weeks. If there is no response after two attempts, inform the program director.
+"""
+
+KNOWLEDGE_COURSE_LOAD = """# International Student Course Load FAQ
+
+## How many credits do I need?
+International graduate students must register for at least 9 credits each fall and spring term.
+
+## Can I take a reduced course load?
+A reduced course load needs approval from the international students office before the term's drop deadline.
+"""
+
+
+def seed_knowledge(db: Session) -> None:
+    """Knowledge base documents 2401-2405 (spec 39): 4 live, 1 draft; 2403 is generated from the catalog (one document
+    per program, so a database with more programs uses the next free ids). Runs after reset_sequences() because
+    processing creates versions and passages through their sequences; it touches only the knowledge_documents
+    sequence. Safe to run again (scripts/seed_knowledge.py on a shared database): documents that exist by title are
+    skipped. Seeding is not an admin action, so the knowledge.* audit rows it wrote are removed again."""
+    from models import KnowledgeDocument
+    from services.knowledge import documents, catalog_sync
+
+    admin = db.get(User, 3)
+    first_audit = db.query(func.max(AuditEvent.id)).scalar() or 0
+    start = date(2026, 8, 15)
+    common = {"approve": True, "effective_from": start}
+
+    def add(document_id: int, text_: str, filename: str, meta: dict) -> None:
+        if db.query(KnowledgeDocument).filter(KnowledgeDocument.title == meta["title"]).first() is not None:
+            return
+        free = db.get(KnowledgeDocument, document_id) is None
+        documents.create(db, admin, text_.encode(), filename, meta, document_id=document_id if free else None)
+
+    def next_id() -> None:  # the next sequence-numbered document follows the highest id
+        db.execute(text("SELECT setval(pg_get_serial_sequence('knowledge_documents', 'id'), "
+                        "COALESCE((SELECT MAX(id) FROM knowledge_documents), 0) + 1, false)"))
+
+    add(2401, KNOWLEDGE_POLICIES, "graduate-academic-policies-2026.md",
+        {**common, "title": "Graduate Academic Policies 2026-27", "category": "policy", "owner": "Graduate School",
+         "source_url": "https://www.pac.example.edu/graduate/policies"})
+    add(2402, KNOWLEDGE_CAPSTONE, "capstone-thesis-guide.md",
+        {**common, "title": "Capstone and Thesis Guide", "category": "academic", "owner": "Computer Science Department"})
+    next_id()  # the generated catalog document takes 2403
+    catalog_sync.sync_catalog(db, admin)
+    next_id()
+    add(2404, KNOWLEDGE_PLAYBOOK, "advising-playbook-at-risk.md",
+        {**common, "title": "Advising Playbook: At-Risk Outreach", "category": "advising", "audience": "advisors",
+         "owner": "Advising Center"})
+    next_id()
+    add(2405, KNOWLEDGE_COURSE_LOAD, "international-course-load-faq.md",
+        {"title": "International Student Course Load FAQ", "category": "advising", "audience": "students",
+         "owner": "International Students Office", "effective_from": start})
+    (db.query(AuditEvent).filter(AuditEvent.id > first_audit, AuditEvent.action.like("knowledge.%"))
+     .delete(synchronize_session=False))
+    db.commit()
 
 def main() -> int:
     db = SessionLocal()

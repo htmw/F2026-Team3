@@ -7,6 +7,7 @@ from core.deps import get_current_student, get_current_user, require_role
 from database import get_db
 from models import Student, User
 from schemas.assignments import AssignmentsOut
+from schemas.interventions import StudentInterventionsOut
 from schemas.calendar import EventIn, EventOut, EventPatch, FeedOut, WeekOut
 from schemas.courses import MyCoursesOut
 from schemas.dashboard import DashboardOut
@@ -14,7 +15,7 @@ from schemas.meetings import MeetingListOut
 from schemas.plan import AuditOut, PlanAddIn, PlanAddOut, PlanOut, PlanSubmitIn, SubmitOut
 from schemas.students import AcademicProfileResponse
 from schemas.degree_progress import DegreeProgressResponse
-from services import assignments, calendar, meetings, plan
+from services import assignments, calendar, meetings, plan, interventions
 from services.courses import my_courses
 from services.dashboard import build_dashboard
 from services.degree_audit import degree_audit
@@ -29,6 +30,11 @@ router = APIRouter(
 
 
 # /me/* routes come before /{student_id}/* so "me" is never parsed as an id.
+@router.get('/me/interventions', response_model=StudentInterventionsOut)
+def get_my_interventions(student: Student = Depends(get_current_student), db: Session = Depends(get_db)):
+    return {'interventions': interventions.list_for_student(db, student)}
+
+
 @router.get("/me/dashboard", response_model=DashboardOut)
 def get_my_dashboard(student: Student = Depends(get_current_student), db: Session = Depends(get_db)):
     return build_dashboard(db, student)

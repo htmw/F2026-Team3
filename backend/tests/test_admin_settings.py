@@ -146,7 +146,8 @@ def test_current_term_override(admin):
 
 
 def _thread(db, student_id: int, days_old: int) -> int:
-    thread = AiThread(student_id=student_id, title="Retention test", created_at=now() - timedelta(days=days_old),
+    owner = db.query(Student.user_id).filter(Student.student_id == student_id).scalar()
+    thread = AiThread(user_id=owner, student_id=student_id, title="Retention test", created_at=now() - timedelta(days=days_old),
                       updated_at=now() - timedelta(days=days_old))
     db.add(thread)
     db.commit()

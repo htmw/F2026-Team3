@@ -1,6 +1,16 @@
 ﻿# Research database API contract — Sprint 2 local MVP
 
-All routes are under /api/v1/research/database and require ACADMATE_RISK_MVP_ENABLED=true plus the guarded disposable database URL. No authentication deployment or live institutional access is included. The frontend's development proxy forwards only this namespace to loopback port 8002.
+All routes remain under `/api/v1/research/database` and require `ACADMATE_RISK_MVP_ENABLED=true` and an authenticated advisor session in the integrated application. The existing same-origin frontend request contract is preserved.
+
+## Sprint 3 access contract
+
+- GET /students returns only students assigned to the current advisor.
+- Student insights and enrollment assessments verify the current assignment before invoking the service. Student/admin sessions do not gain access to these advisor routes.
+- Missing/expired/inactive sessions return 401; wrong role or foreign/unassigned student access returns 403; unknown IDs return 404; invalid inputs return 422; unavailable infrastructure/artifacts return 503. The shared app serializes errors as error/code/message/details through its existing handlers.
+- Authentication uses its normal session. Risk reads use a separate read-only REPEATABLE READ session from the configured application database; assignment and temporal source reads share that snapshot. This does not provision, migrate, seed or import a database.
+- The earlier standalone loopback research database tooling remains separate. Its configuration is not a substitute for main application authentication and canonical advisor assignments. No live LMS access is introduced.
+
+See ../SPRINT3_PROGRESS.md for implementation scope, test results and remaining integration checks.
 
 ## Student selection
 

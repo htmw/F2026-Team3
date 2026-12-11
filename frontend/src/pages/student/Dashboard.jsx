@@ -1,3 +1,4 @@
+import StudentSupport from '../../components/academics/StudentSupport.jsx'
 import { useState } from 'react'
 import { Link, useNavigate } from 'react-router-dom'
 import PageHeader from '../../components/layout/PageHeader.jsx'
@@ -90,7 +91,7 @@ function AskAcadmate({ recommendation }) {
           <Icon name="sparkle" color="var(--color-navy)" strokeWidth={2.2} />
         </div>
         <h2 className="m-0 text-lg font-bold text-white">Ask Acadmate</h2>
-        <span className="ml-auto text-xs text-haze">AI advisor · reviewed by your department</span>
+        <span className="ml-auto text-xs text-haze">Suggestions for you to review with your advisor</span>
       </div>
 
       {recommendation && (
@@ -240,6 +241,19 @@ export default function StudentDashboard() {
       <PageHeader title={`${greeting()}, ${data.student.firstName}`} subtitle={data.student.termLabel} initials={data.student.initials}
         search={{ label: 'Search courses, requirements or deadlines', placeholder: 'Search courses, requirements…' }} />
 
+      {data.academicAlerts?.length > 0 && (
+        <section aria-label="Academic alerts" className="flex flex-col gap-2">
+          {data.academicAlerts.map((alert) => (
+            <Notice key={alert.id} tone={alert.tone}>
+              {alert.text}{' '}
+              <Link to="/student/messages" className="font-semibold">Message my advisor</Link>
+              {' · '}
+              <Link to="/student/book-meeting" className="font-semibold">Book a meeting</Link>
+            </Notice>
+          ))}
+        </section>
+      )}
+
       <section aria-label="Academic summary" className="flex flex-wrap gap-4">
         <GpaCard gpa={data.gpa} />
         {data.stats.map((stat) => (
@@ -258,6 +272,8 @@ export default function StudentDashboard() {
         <Today today={data.today} />
         <Deadlines tasks={data.tasks} />
       </section>
+
+      <StudentSupport />
 
       <CurrentCourses courses={data.courses} />
     </>

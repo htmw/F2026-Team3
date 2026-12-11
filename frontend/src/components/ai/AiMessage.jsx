@@ -4,7 +4,9 @@ import Dialog from '../ui/Dialog.jsx'
 import { Field, Textarea } from '../ui/Field.jsx'
 import Icon from '../ui/Icon.jsx'
 import Notice from '../ui/Notice.jsx'
+import { CitationChip, CitedText } from './Citation.jsx'
 import PlanBlock from './PlanBlock.jsx'
+import SourcePanel from './SourcePanel.jsx'
 
 export function SparkleTile({ size = 'size-8' }) {
   return (
@@ -50,10 +52,12 @@ function ReportDialog({ open, onClose, onSubmit }) {
   )
 }
 
-// An AI advisor answer: text, optional plan, follow-up tip, actions, the data it used, and feedback controls.
-// Without `onRate`/`onReport` (e.g. the admin test box) it renders read-only.
+// An AI advisor answer: text with [n] citation markers, optional plan, follow-up tip, actions, the cited documents and
+// the data it used, and feedback controls. Without `onRate`/`onReport` (e.g. the admin test box) it renders read-only.
 export default function AiMessage({ message, time, onRate, onReport }) {
   const [reporting, setReporting] = useState(false)
+  const [source, setSource] = useState(null)
+  const citations = message.citations ?? []
   const rate = (helpful) => onRate(message.rating === (helpful ? 1 : -1) ? null : helpful)
   return (
     <div className="flex items-start gap-3">
@@ -61,8 +65,9 @@ export default function AiMessage({ message, time, onRate, onReport }) {
       <div className="flex min-w-0 max-w-[620px] flex-1 flex-col gap-2.5">
         <div className={`whitespace-pre-wrap rounded-[16px_16px_16px_4px] px-4 py-3 text-sm leading-[1.55] ${
           message.kind === 'handoff' ? 'bg-amber-soft text-amber-deep' : 'bg-surface-sunk text-navy'}`}>
-          {message.text}
+          <CitedText text={message.text} citations={citations} onOpen={setSource} />
         </div>
+        {message.ungrounded && <p className="m-0 text-xs text-muted">Not from the university's approved documents. Confirm it with your advisor.</p>}
         {message.plan?.length > 0 && <PlanBlock plan={message.plan} term={message.planTerm} />}
         {message.follow && <div className="rounded-2xl bg-surface-sunk px-4 py-3 text-[13px] leading-normal text-slate">{message.follow}</div>}
         {onRate && message.actions?.length > 0 && (
@@ -70,6 +75,13 @@ export default function AiMessage({ message, time, onRate, onReport }) {
             {message.actions.map((action, i) => (
               <Button key={action.to} to={action.to} variant={i === 0 ? 'primary' : 'secondary'} size="sm">{action.label}</Button>
             ))}
+          </div>
+        )}
+        {citations.some(source => source.id) && <details className="rounded-xl bg-surface-sunk p-3 text-xs text-muted"><summary>Source excerpts</summary>{citations.filter(source => source.id).map(source => <blockquote key={source.id} className="mx-0 mt-3 whitespace-pre-wrap"><strong>{source.title} ({source.version})</strong><p>{source.quote}</p></blockquote>)}</details>}
+        {citations.length > 0 && (
+          <div className="flex flex-wrap items-center gap-2 text-xs text-muted">
+            <span>Sources</span>
+            {citations.filter(citation => citation.n != null).map((citation) => <CitationChip key={citation.n} citation={citation} onOpen={setSource} />)}
           </div>
         )}
         <div className="flex flex-wrap items-center gap-2 text-xs text-muted">
@@ -98,6 +110,7 @@ export default function AiMessage({ message, time, onRate, onReport }) {
           )}
         </div>
       </div>
+      <SourcePanel citation={source} onClose={() => setSource(null)} />
       {onReport && <ReportDialog open={reporting} onClose={() => setReporting(false)} onSubmit={onReport} />}
     </div>
   )

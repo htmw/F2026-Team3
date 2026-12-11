@@ -1,9 +1,9 @@
-from sqlalchemy import (JSON, BigInteger, Boolean, Column, Date, DateTime, Enum, ForeignKey, Index, Integer, LargeBinary, Numeric,
+from sqlalchemy import (JSON, BigInteger, Boolean, Column, Computed, Date, DateTime, Enum, ForeignKey, Index, Integer, LargeBinary, Numeric,
                         SmallInteger, String, Text, Time, UniqueConstraint, text)
 from sqlalchemy.orm import declarative_base
-from sqlalchemy.dialects.postgresql import ARRAY
+from sqlalchemy.dialects.postgresql import ARRAY, TSVECTOR
 
-from core.time import now
+from core.time import now, today
 
 Base = declarative_base()   
 class Program(Base):
@@ -99,6 +99,8 @@ class Enrollment(Base):
     progress_pct = Column(Integer, nullable=False, default=0)
     absences = Column(Integer, nullable=False, default=0)
     sessions_held = Column(Integer, nullable=False, default=0)
+    lms_score = Column(Numeric(5, 2), nullable=True)  # the learning platform's current course score (spec 41)
+    source = Column(String(10), nullable=False, default="acadmate", server_default="acadmate")  # acadmate / sis / lms
 
 class CourseSection(Base):
     """One offering of a course in a term (spec 11)."""
@@ -119,6 +121,7 @@ class CourseSection(Base):
     office_start = Column(Time, nullable=True)
     office_end = Column(Time, nullable=True)
     capacity = Column(Integer, nullable=True)
+    source = Column(String(10), nullable=False, default="acadmate", server_default="acadmate")  # spec 41
 
 class GradeItem(Base):
     """A weighted grade component of an enrollment (spec 11)."""
@@ -250,6 +253,7 @@ class Assignment(Base):
     description = Column(Text, nullable=True)
     default_steps = Column(JSON, nullable=False, default=list)  # list of step texts
     submission_url = Column(String(255), nullable=True)
+    source = Column(String(10), nullable=False, default="acadmate", server_default="acadmate")  # spec 41
     grade_item_id = Column(Integer, ForeignKey("grade_items.id", ondelete="SET NULL"), nullable=True)
 
 
@@ -268,6 +272,7 @@ class AssignmentSubmission(Base):
     score_text = Column(String(20), nullable=True)  # e.g. "Approved" for forms
     form_fields = Column(JSON, nullable=True)
     feedback = Column(Text, nullable=True)
+    lms_missing = Column(Boolean, nullable=False, default=False, server_default=text("false"))  # LMS "missing" flag
 
 
 class ApprovalRequest(Base):
@@ -299,6 +304,46 @@ class AdvisorNote(Base):
     author_id = Column(Integer, ForeignKey("users.user_id", ondelete="SET NULL"), nullable=True)
     text = Column(String(1000), nullable=False)
     created_at = Column(DateTime(timezone=True), nullable=False, default=now)
+
+class StudentAlert(Base):
+    """An early alert (spec 41): one per problem (fingerprint) while it is open or acknowledged."""
+    __tablename__ = "student_alerts"
+    __table_args__ = (
+        Index("uq_student_alerts_open_fingerprint", "fingerprint", unique=True,
+              postgresql_where=text("status <> 'resolved'")),
+    )
+
+    id = Column(Integer, primary_key=True)
+    student_id = Column(Integer, ForeignKey("students.student_id", ondelete="CASCADE"), nullable=False, index=True)
+    advisor_id = Column(Integer, ForeignKey("advisors.advisor_id", ondelete="SET NULL"), nullable=True, index=True)
+    kind = Column(String(30), nullable=False)  # gpa_drop, missed_work, absences, course_grade_drop, course_failing
+    level = Column(String(10), nullable=False)  # High / Medium
+    fingerprint = Column(String(80), nullable=False, index=True)
+    course_id = Column(Integer, ForeignKey("courses.course_id", ondelete="SET NULL"), nullable=True)
+    enrollment_id = Column(Integer, ForeignKey("enrollments.enrollment_id", ondelete="SET NULL"), nullable=True)
+    message = Column(String(240), nullable=False)
+    details = Column(JSON, nullable=False, default=dict)
+    status = Column(String(15), nullable=False, default="open")  # open, acknowledged, resolved
+    created_at = Column(DateTime(timezone=True), nullable=False, default=now)
+    updated_at = Column(DateTime(timezone=True), nullable=False, default=now)
+    notified_at = Column(DateTime(timezone=True), nullable=True)
+    escalated_at = Column(DateTime(timezone=True), nullable=True)
+    acknowledged_by = Column(Integer, ForeignKey("users.user_id", ondelete="SET NULL"), nullable=True)
+    acknowledged_at = Column(DateTime(timezone=True), nullable=True)
+    resolved_at = Column(DateTime(timezone=True), nullable=True)
+    resolution = Column(String(40), nullable=True)  # auto, talked, data_wrong, other
+
+
+class GradeSnapshot(Base):
+    """An enrollment's course score on a day (spec 41), so a drop within a course can be detected."""
+    __tablename__ = "grade_snapshots"
+    __table_args__ = (UniqueConstraint("enrollment_id", "day", name="uq_grade_snapshots_enrollment_day"),)
+
+    id = Column(Integer, primary_key=True)
+    enrollment_id = Column(Integer, ForeignKey("enrollments.enrollment_id", ondelete="CASCADE"), nullable=False, index=True)
+    day = Column(Date, nullable=False)
+    score = Column(Numeric(5, 2), nullable=False)
+
 
 class AcademicIntervention(Base):
     """Advisor-assigned support action for an advisee."""
@@ -358,6 +403,13 @@ class AcademicIntervention(Base):
         onupdate=now,
     )
 
+    # Additive Sprint 3 fields; apply the reviewed migration before deployment.
+    outcome = Column(Text, nullable=True)
+    closed_at = Column(DateTime(timezone=True), nullable=True)
+    reminded_due_date = Column(Date, nullable=True)
+    reminded_at = Column(DateTime(timezone=True), nullable=True)
+    reminded_advisor_id = Column(Integer, ForeignKey("advisors.advisor_id", ondelete="SET NULL"), nullable=True)
+
 class UserPreference(Base):
     """A user's preferences as JSON; services/preferences.py applies the defaults (spec 17 owns the screen)."""
     __tablename__ = "user_preferences"
@@ -367,86 +419,88 @@ class UserPreference(Base):
     updated_at = Column(DateTime(timezone=True), nullable=False, default=now, onupdate=now)
 
 class KnowledgeDocument(Base):
+    """A knowledge base document (spec 39): metadata and approval; the files live in knowledge_versions."""
     __tablename__ = "knowledge_documents"
 
     id = Column(Integer, primary_key=True)
     title = Column(String(200), nullable=False)
-    source_name = Column(String(255), nullable=False)
-    content_type = Column(String(100), nullable=True)
-    file_content = Column(LargeBinary, nullable=False)  # the uploaded document's raw bytes
-
-    status = Column(
-        Enum(
-            "uploaded",
-            "processing",
-            "ready",
-            "failed",
-            name="knowledge_document_status",
-        ),
-        nullable=False,
-        default="uploaded",
-    )
-
+    category = Column(Enum("policy", "academic", "catalog", "advising", name="knowledge_category"), nullable=False)
+    audience = Column(Enum("all", "students", "advisors", name="knowledge_audience"), nullable=False, default="all")
+    owner = Column(String(120), nullable=True)
+    source_url = Column(String(500), nullable=True)
+    effective_from = Column(Date, nullable=False, default=today)
+    effective_to = Column(Date, nullable=True)
+    approval_status = Column(Enum("draft", "approved", "archived", name="knowledge_approval"), nullable=False,
+                             default="draft")
+    approved_by = Column(Integer, ForeignKey("users.user_id", ondelete="SET NULL"), nullable=True)
+    approved_at = Column(DateTime(timezone=True), nullable=True)
+    current_version_id = Column(Integer, ForeignKey("knowledge_versions.id", ondelete="SET NULL", use_alter=True,
+                                                    name="fk_knowledge_documents_current_version"), nullable=True)
+    system_key = Column(String(60), nullable=True, unique=True)  # "catalog:{program_id}" for generated documents
+    # Processing state of the current version, kept here for cheap listing.
+    status = Column(Enum("uploaded", "processing", "ready", "failed", name="knowledge_document_status"),
+                    nullable=False, default="uploaded")
     chunk_count = Column(Integer, nullable=False, default=0)
     error_message = Column(Text, nullable=True)
+    uploaded_by = Column(Integer, ForeignKey("users.user_id", ondelete="SET NULL"), nullable=True)
+    created_at = Column(DateTime(timezone=True), nullable=False, default=now)
+    updated_at = Column(DateTime(timezone=True), nullable=False, default=now, onupdate=now)
 
-    uploaded_by = Column(
-        Integer,
-        ForeignKey("users.user_id", ondelete="SET NULL"),
-        nullable=True,
-    )
 
-    created_at = Column(
-        DateTime(timezone=True),
-        nullable=False,
-        default=now,
-    )
+class KnowledgeVersion(Base):
+    """One uploaded file of a knowledge document (spec 39); version 1, 2, ... per document."""
+    __tablename__ = "knowledge_versions"
 
-    updated_at = Column(
-        DateTime(timezone=True),
-        nullable=False,
-        default=now,
-        onupdate=now,
-    )
+    id = Column(Integer, primary_key=True)
+    document_id = Column(Integer, ForeignKey("knowledge_documents.id", ondelete="CASCADE"), nullable=False, index=True)
+    version = Column(Integer, nullable=False)
+    source_name = Column(String(255), nullable=False)
+    content_type = Column(String(20), nullable=True)  # detected kind: pdf, docx, markdown, html, text
+    size_bytes = Column(Integer, nullable=False, default=0)
+    sha256 = Column(String(64), nullable=False, index=True)
+    file_content = Column(LargeBinary, nullable=False)
+    page_count = Column(Integer, nullable=True)
+    status = Column(Enum("uploaded", "processing", "ready", "failed", name="knowledge_document_status",
+                         create_type=False), nullable=False, default="uploaded")
+    chunk_count = Column(Integer, nullable=False, default=0)
+    error_message = Column(Text, nullable=True)
+    uploaded_by = Column(Integer, ForeignKey("users.user_id", ondelete="SET NULL"), nullable=True)
+    created_at = Column(DateTime(timezone=True), nullable=False, default=now)
+
+    __table_args__ = (UniqueConstraint("document_id", "version", name="uq_knowledge_version"),)
 
 
 class KnowledgeChunk(Base):
+    """A searchable passage of a knowledge version (spec 39)."""
     __tablename__ = "knowledge_chunks"
 
     id = Column(Integer, primary_key=True)
-
-    document_id = Column(
-        Integer,
-        ForeignKey("knowledge_documents.id", ondelete="CASCADE"),
-        nullable=False,
-        index=True,
-    )
-
+    document_id = Column(Integer, ForeignKey("knowledge_documents.id", ondelete="CASCADE"), nullable=False, index=True)
+    version_id = Column(Integer, ForeignKey("knowledge_versions.id", ondelete="CASCADE"), nullable=False, index=True)
     chunk_index = Column(Integer, nullable=False)
+    heading = Column(String(300), nullable=True)
     content = Column(Text, nullable=False)
-
     page_number = Column(Integer, nullable=True)
-
-    created_at = Column(
-        DateTime(timezone=True),
-        nullable=False,
-        default=now,
-    )
+    char_count = Column(Integer, nullable=False, default=0)
+    search_vector = Column(TSVECTOR, Computed("to_tsvector('english', coalesce(heading, '') || ' ' || content)",
+                                              persisted=True))
+    created_at = Column(DateTime(timezone=True), nullable=False, default=now)
 
     __table_args__ = (
-        UniqueConstraint(
-            "document_id",
-            "chunk_index",
-            name="uq_knowledge_chunk_document_index",
-        ),
+        UniqueConstraint("version_id", "chunk_index", name="uq_knowledge_chunk_version_index"),
+        Index("ix_knowledge_chunks_search", "search_vector", postgresql_using="gin"),
     )
+
 
 class AiThread(Base):
     """An AI advisor conversation (spec 13)."""
     __tablename__ = "ai_threads"
 
     id = Column(Integer, primary_key=True)
-    student_id = Column(Integer, ForeignKey("students.student_id", ondelete="CASCADE"), nullable=False, index=True)
+    # Owner (spec 40): the student who asks, or the advisor. student_id is the student the thread is about: the owner
+    # for student threads, the selected advisee (or null) for advisor threads.
+    user_id = Column(Integer, ForeignKey("users.user_id", ondelete="CASCADE"), nullable=False, index=True)
+    student_id = Column(Integer, ForeignKey("students.student_id", ondelete="CASCADE"), nullable=True, index=True)
     title = Column(String(80), nullable=False)
     created_at = Column(DateTime(timezone=True), nullable=False, default=now)
     updated_at = Column(DateTime(timezone=True), nullable=False, default=now)
@@ -476,6 +530,7 @@ class AiFlag(Base):
     id = Column(Integer, primary_key=True)
     message_id = Column(Integer, ForeignKey("ai_messages.id", ondelete="SET NULL"), nullable=True)
     student_id = Column(Integer, ForeignKey("students.student_id", ondelete="CASCADE"), nullable=True)
+    user_id = Column(Integer, ForeignKey("users.user_id", ondelete="SET NULL"), nullable=True)  # who asked (spec 40)
     question = Column(Text, nullable=False)
     answer = Column(Text, nullable=False)
     issue = Column(Text, nullable=False)
@@ -645,7 +700,7 @@ class ImportJob(Base):
     __tablename__ = "import_jobs"
 
     id = Column(Integer, primary_key=True)
-    type = Column(Enum("courses", "enrollments", "grades", name="import_type"), nullable=False)
+    type = Column(Enum("courses", "enrollments", "grades", "attendance", name="import_type"), nullable=False)
     filename = Column(String(200), nullable=True)
     body = Column(Text, nullable=False)
     created = Column(Integer, nullable=False, default=0)
@@ -653,6 +708,35 @@ class ImportJob(Base):
     skipped = Column(JSON, nullable=False, default=list)
     actor_id = Column(Integer, ForeignKey("users.user_id", ondelete="SET NULL"), nullable=True)
     created_at = Column(DateTime(timezone=True), nullable=False, default=now)
+
+
+class ExternalId(Base):
+    """Maps a record in a student information system or learning platform to its Acadmate row (spec 41), so a renamed
+    course or a changed email on either side never duplicates rows."""
+    __tablename__ = "external_ids"
+    __table_args__ = (UniqueConstraint("provider", "kind", "external_id", name="uq_external_ids"),)
+
+    id = Column(Integer, primary_key=True)
+    provider = Column(String(20), nullable=False)  # demo, canvas, oneroster
+    kind = Column(String(20), nullable=False)  # section, enrollment, assignment, user
+    external_id = Column(String(120), nullable=False)
+    local_id = Column(Integer, nullable=False)
+
+
+class SyncRun(Base):
+    """One SIS / LMS sync (spec 41)."""
+    __tablename__ = "sync_runs"
+
+    id = Column(Integer, primary_key=True)
+    integration_id = Column(String(20), ForeignKey("integrations.id", ondelete="CASCADE"), nullable=False, index=True)
+    status = Column(String(15), nullable=False, default="running")  # running, succeeded, partial, failed
+    trigger = Column(String(10), nullable=False, default="manual")  # manual, schedule
+    actor_id = Column(Integer, ForeignKey("users.user_id", ondelete="SET NULL"), nullable=True)
+    counts = Column(JSON, nullable=False, default=dict)
+    skipped = Column(JSON, nullable=False, default=list)  # ≤ 100 {record, reason}
+    error = Column(Text, nullable=True)
+    started_at = Column(DateTime(timezone=True), nullable=False, default=now)
+    finished_at = Column(DateTime(timezone=True), nullable=True)
 
 
 class ApiKey(Base):

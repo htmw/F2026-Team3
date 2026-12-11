@@ -94,7 +94,7 @@ def test_ai_quality_and_questions(db, added):
     assert [row["pct"] for row in empty] == [None, None, None]
     assert empty[0]["note"] == "From 0 student ratings this week"
 
-    added(AiThread(id=99001, student_id=101, title="Quality test", created_at=at(QUIET), updated_at=at(QUIET)))
+    added(AiThread(id=99001, user_id=1, student_id=101, title="Quality test", created_at=at(QUIET), updated_at=at(QUIET)))
     added(AiMessage(id=99101, thread_id=99001, role="user", text="Q", created_at=at(QUIET)),
           AiMessage(id=99102, thread_id=99001, role="assistant", text="A1", rating=1, created_at=at(QUIET)),
           AiMessage(id=99103, thread_id=99001, role="assistant", text="A2", rating=-1, created_at=at(QUIET)),
@@ -153,7 +153,7 @@ def test_systems(db):
     assert rows["csv"]["detail"].startswith("Grades and enrollments · last import today ")
     assert rows["catalog"]["detail"].startswith("2026–27 catalog · ") and rows["catalog"]["status"] == "Healthy"
     assert rows["ics"]["detail"].endswith("subscribed")
-    assert rows["mail"]["status"] == "Healthy"
+    assert rows["mail"]["status"] == "Off"  # seeded SMTP integration is not connected
 
 
 def test_overview_and_csv(db):
@@ -197,7 +197,14 @@ def test_overview_endpoint(client):
     assert handed is None or isinstance(handed, int)
 
 
-def test_overview_shows_mail_degraded(client):
+def test_overview_shows_mail_degraded(client, monkeypatch):
+    from types import SimpleNamespace
+    original_get = SessionLocal.class_.get
+    def configured_mail(session, entity, ident, **kwargs):
+        if entity is ov.Integration and ident == "mail":
+            return SimpleNamespace(enabled=True, config={"host": "smtp.example.invalid"})
+        return original_get(session, entity, ident, **kwargs)
+    monkeypatch.setattr(SessionLocal.class_, "get", configured_mail)
     login(client, JORDAN)
     mailer.record_failure()
     try:
@@ -285,3 +292,17 @@ def test_overview_without_a_current_term(client, db, monkeypatch):
     login(client, JORDAN)
     body = client.get(OVERVIEW).json()
     assert body["subtitle"] == "Pace University" and body["stats"][2]["tag"] is None
+
+
+def test_overview_mail_without_connection_is_off(client, monkeypatch):
+    from types import SimpleNamespace
+    original_get = SessionLocal.class_.get
+    def disconnected_mail(session, entity, ident, **kwargs):
+        if entity is ov.Integration and ident == "mail":
+            return SimpleNamespace(enabled=False, config={})
+        return original_get(session, entity, ident, **kwargs)
+    monkeypatch.setattr(SessionLocal.class_, "get", disconnected_mail)
+    login(client, JORDAN)
+    mail = next(s for s in client.get(OVERVIEW).json()["systems"] if s["key"] == "mail")
+    assert mail["status"] == "Off"
+    assert "Not connected" in mail["detail"]

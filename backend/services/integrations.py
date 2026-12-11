@@ -17,11 +17,16 @@ from models import Integration, IntegrationEvent, User
 from services import audit, mailer
 
 CARDS = {
-    "csv": ("CSV data import", "Upload courses, enrollments and grades exported from your school's systems."),
+    "csv": ("Academic data import", "Upload CSV or Excel files for courses, enrollments, grades, assessment schedules, submissions and LMS records."),
     "mail": ("Email (SMTP)", "Sends meeting confirmations, reminders and login details."),
     "gcal": ("Google Calendar", "Lets students and advisors sync Acadmate meetings."),
     "outlook": ("Outlook Calendar", "Lets students and advisors sync Acadmate meetings."),
+    # spec 41 Phase B
+    "sis": ("Student information system", "Roster, terms, enrollments and final grades from your SIS (OneRoster)."),
+    "lms": ("Learning platform", "Course sites, assignments, grades and attendance from Canvas."),
 }
+SYNCED = ("sis", "lms")
+SCHEDULE_LABELS = {"hourly": "every hour", "daily": "daily at 06:00", "manual": "manual only"}
 CALENDARS = {
     "gcal": {
         "env": ("GOOGLE_CLIENT_ID", "GOOGLE_CLIENT_SECRET"),
@@ -88,6 +93,12 @@ def _sync_text(row: Integration) -> str:
         return f"Last import {when_label(row.last_sync_at).lower()}" if row.last_sync_at else "No imports yet"
     if row.id == "mail":
         return mailer.health()[1] if row.enabled else "Not connected"
+    if row.id in SYNCED:
+        if not row.enabled:
+            return "Not connected"
+        schedule = SCHEDULE_LABELS.get((row.config or {}).get("schedule"), "manual only")
+        last = f"Last sync {when_label(row.last_sync_at).lower()}" if row.last_sync_at else "No sync yet"
+        return f"{last} · {schedule}"
     return "Connected" if row.enabled else "Not connected"
 
 
@@ -107,6 +118,17 @@ def row_out(db: Session, row: Integration) -> dict:
            "log": _log(db, row), "connected": bool(row.enabled), "config": None}
     if row.id == "mail" and row.config:
         out["config"] = {key: row.config.get(key) for key in ("host", "port", "username", "from", "tls")}
+    if row.id in SYNCED:
+        from services.sis import sync as sis_sync  # imported here: sync imports this module
+
+        cfg = row.config or {}
+        out["sync_config"] = {"provider": cfg.get("provider"), "providerLabel": sis_sync.provider_label(cfg),
+                              "baseUrl": cfg.get("baseUrl"), "schedule": cfg.get("schedule"),
+                              "tokenSet": bool(cfg.get("token") or cfg.get("clientSecret"))} if row.enabled else None
+        out["running"] = sis_sync.running(db, row.id) is not None
+        last = sis_sync.latest(db, row.id)
+        out["last_run_id"] = last.id if last else None
+        out["skipped_count"] = len(last.skipped or []) if last else 0
     return out
 
 
@@ -152,6 +174,8 @@ def connect(db: Session, admin: User, integration_id: str, body: dict | None, ba
     if integration_id == "csv":
         row.enabled, row.last_error = True, None
         event(db, row.id, "Connected")
+    elif integration_id in SYNCED:
+        return _connect_sync(db, admin, row, body, ip)
     elif integration_id == "mail":
         if body is None:
             raise ApiError(422, "VALIDATION_ERROR", "Check the highlighted fields.",
@@ -221,8 +245,46 @@ def oauth_callback(db: Session, admin: User, integration_id: str, code: str | No
     db.commit()
 
 
+def _connect_sync(db: Session, admin: User, row: Integration, body: dict | None, ip: str | None) -> dict:
+    """SIS / LMS (spec 41): tests the provider with the entered settings, then saves them (secrets encrypted). A token
+    left blank keeps the saved one for the same provider."""
+    from services.sis import sync as sis_sync
+    from services.sis.base import ConnectorError
+
+    if not body:
+        raise ApiError(422, "VALIDATION_ERROR", "Check the highlighted fields.",
+                       [{"field": "provider", "message": "Choose a provider."}])
+    saved = row.config or {}
+    plain = {k: v for k, v in body.items() if v not in (None, "")}
+    if saved.get("provider") == plain.get("provider") and saved.get("encrypted"):
+        for key in sis_sync.SECRETS:
+            if key not in plain and saved.get(key):
+                plain[key] = decrypt(saved[key])
+    try:
+        sis_sync.build(row.id, plain).test()
+    except ConnectorError as err:
+        raise ApiError(400, "PROVIDER_UNREACHABLE", str(err)) from None
+    stored = {**plain, "encrypted": True, "schedule": plain.get("schedule", "manual")}
+    for key in sis_sync.SECRETS:
+        if stored.get(key):
+            stored[key] = encrypt(stored[key])
+    stored.pop("cursor", None)
+    row.config, row.enabled, row.last_error = stored, True, None
+    label = sis_sync.provider_label(stored)
+    event(db, row.id, f"Connected · {label}")
+    audit.record(db, admin, "integration.connect", f"Connected {CARDS[row.id][0]} ({label})", ("integration", row.id),
+                 {"provider": [saved.get("provider"), stored["provider"]]}, ip=ip)
+    db.commit()
+    return get_row(db, row.id)
+
+
 def disconnect(db: Session, admin: User, integration_id: str, ip: str | None = None) -> dict:
     row = _get(db, integration_id)
+    if row.id in SYNCED:
+        from services.sis import sync as sis_sync
+
+        if sis_sync.running(db, row.id) is not None:
+            raise ApiError(409, "SYNC_RUNNING", "A sync is running. Disconnect when it finishes.")
     row.enabled, row.config, row.last_error = False, {}, None
     event(db, row.id, "Disconnected")
     audit.record(db, admin, "integration.disconnect", f"Disconnected {CARDS[row.id][0]}", ("integration", row.id), ip=ip)
@@ -233,10 +295,15 @@ def disconnect(db: Session, admin: User, integration_id: str, ip: str | None = N
 
 
 def sync(db: Session, admin: User, integration_id: str, ip: str | None = None) -> dict:
+    """SIS / LMS return {"runId"} for a started run; the caller runs it (sis.sync.run) after the response."""
     row = _get(db, integration_id)
     name = CARDS[row.id][0]
     if not row.enabled:
         raise conflict(f"Connect {name} first.")
+    if row.id in SYNCED:
+        from services.sis import sync as sis_sync
+
+        return {"runId": sis_sync.start(db, row.id, admin, "manual").id}
     if row.id == "csv":
         from services import imports  # imported here: imports uses this module's event()
         imports.rerun_latest(db, admin, ip=ip)
