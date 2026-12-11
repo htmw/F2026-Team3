@@ -41,3 +41,18 @@ The earlier verification report remains historical evidence.
   ml/outputs/pr22-mac-regression/results.xml
 
 The full regression still reports 11 skips; it is not a zero-skip run.
+
+## Frontend verification follow-up
+
+- npm ci completed with engine compatibility warnings.
+- Runtime: Node 24.13.0, npm 11.6.2.
+- Several dependencies require a newer supported Node version.
+- Frontend tests: 13 passed, no failures or skips.
+- Production build: succeeded.
+- Build warning: main JavaScript bundle exceeded 500 kB.
+- npm audit reported 3 high-severity package findings involving
+  react-router, react-router-dom and vite.
+- Suggested dependency updates have not been applied or verified.
+- Manual browser testing remains pending.
+
+Passing tests and build do not resolve the dependency audit findings.
