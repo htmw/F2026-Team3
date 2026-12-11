@@ -7,6 +7,7 @@ from .models import Base,RISK_TABLES
 
 ROOT=Path(__file__).resolve().parents[2]
 CALENDAR={'Fall 2025':'2025-09-01','Spring 2026':'2026-01-12','Summer 2026':'2026-05-18','Fall 2026':'2026-08-31','Spring 2027':'2027-01-11'}
+ACADEMIC_TABLES=('users','students','advisors','programs','courses','enrollments','advisor_student_assignments','program_requirements')
 PATTERNS=['high','moderate','declining','late','missed','improving','feed_gap']
 def stamp(t):return t.isoformat()
 def parse(t):return datetime.fromisoformat(t)
@@ -93,13 +94,17 @@ def load(engine,bundle,academic=ROOT/'data/synthetic'):
         if db.execute(select(Base.metadata.tables['students'].c.student_id).limit(1)).first():raise ValueError('Refusing nonempty database')
         for t in Base.metadata.sorted_tables:
             if t.name.startswith('risk_'):rows=bundle['tables'][t.name]
+            elif t.name not in ACADEMIC_TABLES:
+                continue  # Unrelated runtime tables have no CSV.
             else:
-                with (academic/(t.name+'.csv')).open() as stream:raw=list(csv.DictReader(stream))
+                with (academic/(t.name+'.csv')).open(encoding='utf-8-sig',newline='') as stream:raw=list(csv.DictReader(stream))
                 rows=[]
                 for row in raw:
                     converted={}
                     for c in t.columns:
-                        v=row.get(c.name)
+                        if c.name not in row:
+                            continue  # Retain declared defaults for added schema columns.
+                        v=row[c.name]
                         if v in [None,'']:converted[c.name]=None;continue
                         kind=c.type.__class__.__name__.lower()
                         if kind=='array':v=json.loads(v)
@@ -108,11 +113,29 @@ def load(engine,bundle,academic=ROOT/'data/synthetic'):
                         elif kind=='numeric':v=float(v)
                         elif kind=='datetime':v=parse(v)
                         converted[c.name]=v
+                    if t.name=='users':
+                        # Derive display fields without changing any academic CSV values.
+                        parts=row['name'].split(maxsplit=1)
+                        converted['first_name']=parts[0]
+                        converted['last_name']=parts[1] if len(parts)>1 else ''
+                    if t.name=='program_requirements':
+                        # Canonical CSV spelling maps to the current ORM's legacy column name.
+                        ids=json.loads(row['eligible_course_ids'])
+                        converted['eligible_courses_ids']=ids
+                        with (academic/'courses.csv').open(encoding='utf-8-sig',newline='') as stream:
+                            credits={int(r['course_id']):float(r['credits']) for r in csv.DictReader(stream)}
+                        weights={credits[cid] for cid in ids}
+                        if len(weights)!=1 or next(iter(weights))<=0:
+                            raise ValueError('Requirement course count cannot be derived from mixed/unknown credits')
+                        weight=next(iter(weights));needed=float(row['required_credits'])/weight
+                        if not needed.is_integer() or not weight.is_integer():
+                            raise ValueError('Requirement credits do not form a whole course count')
+                        converted.update(required_courses=int(needed),credits_per_course=int(weight))
                     rows.append(converted)
             if rows:
                 values=[]
                 for row in rows:
-                    values.append({c.name:parse(row[c.name]) if isinstance(row.get(c.name),str) and isinstance(c.type,__import__('sqlalchemy').DateTime) else row.get(c.name) for c in t.columns})
+                    values.append({key:parse(value) if isinstance(value,str) and isinstance(t.c[key].type,__import__('sqlalchemy').DateTime) else value for key,value in row.items()})
                 db.execute(insert(t),values)
         # Explicit deterministic IDs must advance local PostgreSQL sequences.
         from sqlalchemy import text
