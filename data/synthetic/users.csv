@@ -1,4 +1,6 @@
 user_id,name,email,password_hash,role,is_active
+1,Santos Shel,santos.shel@pac.edu,demo_hash_student,student,true
+2,Dr. Sarah Smith,sarah.smith@pac.edu,demo_hash_advisor,advisor,true
 10000,Avery Vale,student.10000@example.invalid,demo_only_no_login_student_10000,student,true
 10001,Briar Vale,student.10001@example.invalid,demo_only_no_login_student_10001,student,true
 10002,Cedar Vale,student.10002@example.invalid,demo_only_no_login_student_10002,student,true
