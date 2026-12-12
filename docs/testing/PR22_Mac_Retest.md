@@ -56,3 +56,7 @@ The full regression still reports 11 skips; it is not a zero-skip run.
 - Manual browser testing remains pending.
 
 Passing tests and build do not resolve the dependency audit findings.
+
+## Dependency remediation follow-up
+
+The frontend findings above remain the original Mac test evidence. PR #27 (https://github.com/htmw/F2026-Team3/pull/27) supplies the dependency repair and supported Node setup. Its Windows verification passed clean installation, all 13 frontend tests and the production build, with npm audit reporting zero vulnerabilities. That PR is still open; a Mac rerun on the patched dependencies remains pending. The bundle-size warning is separate and remains documented.
