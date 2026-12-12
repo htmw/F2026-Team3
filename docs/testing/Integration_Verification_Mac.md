@@ -33,3 +33,7 @@ A synthetic database fixture with Mac-compatible restore instructions,
 or a portable bootstrap process, is needed to complete those checks.
 
 No model retraining or frozen-hash changes were performed.
+
+## Subsequent database verification
+
+The remaining-blocker section above describes the earlier test of commit 65c33df. It was superseded by PR #22 (https://github.com/htmw/F2026-Team3/pull/22), now merged into main. Chintu subsequently confirmed successful fresh database loading, all 18 separate risk/schema tests with no skips, and a full backend run with 673 passed, 11 skipped and 17 subtests passed. Real frozen-model inference and SHAP checks passed without retraining or changing artifact hashes. See docs/testing/PR22_Mac_Retest.md for the later evidence; retain the earlier results here as historical context.
