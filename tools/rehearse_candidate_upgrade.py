@@ -19,7 +19,7 @@ from run_risk_release_checks import BASE, BIN, CLUSTER, SOURCE
 os.environ.setdefault("DATABASE_URL", "postgresql+psycopg://acadmate_demo@127.0.0.1:55439/acadmate_unused")
 from models import Base, KnowledgeDocument, KnowledgeVersion, KnowledgeChunk, SystemSetting, User
 from services.knowledge.integrity import seal, verified
-from services.knowledge.parsers import detect_type
+from services.knowledge.parsers import detect_type, ParseError
 
 
 def digest(raw):
@@ -99,7 +99,13 @@ def upgrade(name):
                 original_updated_at = doc.updated_at
                 raw = bytes(row['file_content'])
                 chunks = db.query(KnowledgeChunk).filter_by(document_id=doc.id).order_by(KnowledgeChunk.chunk_index).all()
-                kind = detect_type(row['source_name'], raw)
+                try:
+                    kind = detect_type(row['source_name'], raw)
+                except ParseError:
+                    if doc.status != 'failed' or chunks or doc.chunk_count != 0:
+                        raise
+                    # Preserve unsupported legacy failures without treating them as usable.
+                    kind = None
                 version = KnowledgeVersion(document_id=doc.id, version=1, source_name=row['source_name'], content_type=kind,
                     size_bytes=len(raw), sha256=digest(raw), file_content=raw, status=doc.status, chunk_count=doc.chunk_count,
                     error_message=doc.error_message, uploaded_by=doc.uploaded_by, created_at=doc.created_at)
