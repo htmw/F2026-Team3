@@ -70,7 +70,7 @@ def test_csv_export(client, as_user):
     assert response.headers["content-disposition"] == 'attachment; filename="advisor-report-fall-2026-2026-10-01.csv"'
     rows = list(csv.reader(io.StringIO(response.text)))
     assert rows[0] == ["student", "program", "credits_earned", "credits_required", "gpa", "status", "risk",
-                       "expected_graduation", "pending_requests", "last_contact", "next_meeting"]
+                       "expected_graduation", "pending_requests", "last_contact", "next_meeting", "graduation_basis"]
     assert len(rows) == 9  # 8 advisees
     amara = next(row for row in rows if row[0] == "Amara Okafor")
     assert (amara[1], amara[2], amara[3], amara[4], amara[8], amara[10]) == (
@@ -79,3 +79,36 @@ def test_csv_export(client, as_user):
         event = db.query(AuditEvent).filter_by(action="report.export").order_by(AuditEvent.id.desc()).first()
         assert (event.summary, event.target_type) == ("Exported the Fall 2026 advisee report", "report")
     assert_envelope(client.get(f"{REPORTS}.csv?term={SPRING_2027}"), 400, "BAD_REQUEST")
+
+
+def test_csv_graduation_matches_shared_estimate(db):
+    from models import Student
+    from services import advisor_reports
+    from services.graduation import graduation_label
+
+    student = db.get(Student, 101)
+    advisor = db.get(Advisor, 201)
+    original = student.expected_graduation
+    try:
+        student.expected_graduation = "May 2027"
+        text, _ = advisor_reports.export_csv(db, advisor)
+        row = next(
+            row for row in csv.DictReader(io.StringIO(text))
+            if row["student"] == student.name
+        )
+        assert row["expected_graduation"] == "May 2027"
+        assert row["graduation_basis"] == "planned"
+
+        student.expected_graduation = None
+        expected = graduation_label(db, student)
+        assert expected
+        text, _ = advisor_reports.export_csv(db, advisor)
+        row = next(
+            row for row in csv.DictReader(io.StringIO(text))
+            if row["student"] == student.name
+        )
+        assert row["expected_graduation"] == expected
+        assert row["graduation_basis"] == "estimate"
+    finally:
+        student.expected_graduation = original
+        db.rollback()
