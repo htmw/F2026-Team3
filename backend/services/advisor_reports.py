@@ -14,6 +14,7 @@ from models import Advisor, ApprovalRequest, Meeting, Term, User
 from services import audit
 from services.advisees import caseload, drops_below_full_time, failed_check, last_contact
 from services.catalog import current_term
+from services.graduation import graduation_label, has_graduation_target
 
 TERMS_BACK = 3
 WEEKS = 6
@@ -22,7 +23,7 @@ MEETING_STATUSES = ("confirmed", "completed", "no_show")
 STATUS_TONES = (("On track", "accent"), ("Needs attention", "amber"), ("Graduating", "violet"))
 LEVEL_ORDER = {"High": 0, "Medium": 1, "Low": 2}
 CSV_HEADER = ["student", "program", "credits_earned", "credits_required", "gpa", "status", "risk", "expected_graduation",
-              "pending_requests", "last_contact", "next_meeting"]
+              "pending_requests", "last_contact", "next_meeting", "graduation_basis"]
 
 
 def _at(day: date) -> datetime:
@@ -192,10 +193,12 @@ def export_csv(db: Session, advisor: Advisor, term_id: int | None = None) -> tup
     for row in sorted(rows, key=lambda r: r["_sort"]):
         student = row["_student"]
         contact = contacts.get(student.student_id)
+        graduation = graduation_label(db, student)
+        basis = ("planned" if has_graduation_target(student) else "estimate") if graduation else "unavailable"
         writer.writerow([student.name, row["program"] or "", f"{row['credits']:g}", f"{row['requiredCredits']:g}",
                          "" if row["gpa"] == "—" else row["gpa"], row["status"], row["risk"],
-                         student.expected_graduation or "", len(ctx.pending.get(student.student_id, [])),
-                         contact.isoformat() if contact else "", row["next"]])
+                         graduation or "", len(ctx.pending.get(student.student_id, [])),
+                         contact.isoformat() if contact else "", row["next"], basis])
     actor = db.get(User, advisor.user_id)
     audit.record(db, actor, "report.export", f"Exported the {term.name} advisee report", ("report", "advisor"))
     filename = f"advisor-report-{term.name.lower().replace(' ', '-')}-{today().isoformat()}.csv"

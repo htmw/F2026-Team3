@@ -80,6 +80,8 @@ def stats(db: Session, students: list[Student], waiting: int, week: list[Meeting
 
 def _check(request: ApprovalRequest) -> tuple[bool, str]:
     """(ok, check line): the first failing blocking check (lower-cased first letter), else the all-clear."""
+    if not isinstance((request.precheck or {}).get("ok"), bool):
+        return False, "pre-check unavailable; review this request"
     for check in (request.precheck or {}).get("checks", []):
         if not check.get("ok") and check.get("blocking"):
             text = check.get("text") or "a pre-check failed"

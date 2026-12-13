@@ -34,6 +34,13 @@ def is_policy_question(text: str) -> bool:
     """A question about rules, deadlines or procedures, which strict grounding requires a citation for. Questions a
     data tool answers on its own (own grades or schedule, prerequisites of a named course) are not."""
     lowered = " ".join(text.lower().split())
+    personal_credits = lowered.strip(' "“”?.!')
+    if re.fullmatch(
+        r"how many credits (?:have i (?:completed|earned)|"
+        r"do i have completed|have i completed so far)",
+        personal_credits,
+    ):
+        return False
     if any(phrase in lowered for phrase in OWN_DATA):
         return False
     if COURSE_CODE.search(text) and ("prereq" in lowered or "prerequisite" in lowered or "together" in lowered or "can i take" in lowered):
