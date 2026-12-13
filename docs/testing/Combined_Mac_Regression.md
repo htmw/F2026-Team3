@@ -34,3 +34,18 @@ ml/outputs/combined-mac-regression/backend-results.xml
   complete browser rehearsal of this exact combined candidate.
 - Live AI providers, external delivery/synchronization and deployment
   readiness are not established by these results.
+
+## Combined candidate browser smoke check
+
+Manual checks passed after restarting Vite 8.3.3 against the candidate backend:
+
+- Student dashboard showed 21 earned credits and 9 in progress.
+- Degree roadmap names and status badges did not overlap.
+- Upcoming assignment count showed 0 while overdue items remained listed.
+- Advisor dashboard showed unavailable pre-checks and disabled quick approval.
+- Approval details displayed amber unavailable-check messages.
+- CSV included graduation dates and graduation_basis values.
+- Admin invalid user input displayed validation without creating an account.
+- Knowledge documents retained Failed/Draft states with 0 live documents.
+
+This was a focused smoke check, not exhaustive browser coverage.
