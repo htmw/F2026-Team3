@@ -173,3 +173,42 @@ def test_other_students_and_roles(client, as_user, make_user):
     as_user("advisor")
     assert_envelope(client.get(PATH), 403, "FORBIDDEN")
     assert_envelope(submit(client, PS4), 403, "FORBIDDEN")
+
+
+def test_upcoming_tile_counts_only_open_items_in_date_window():
+    from datetime import timedelta
+    from types import SimpleNamespace
+
+    day = date(2026, 10, 1)
+
+    def entry(offset, status="todo"):
+        due = day + timedelta(days=offset)
+        return assignments.Entry(
+            assignment=SimpleNamespace(
+                due_at=datetime.combine(due, datetime.min.time(), local_zone()),
+                short_title=f"Item {offset}",
+            ),
+            submission=SimpleNamespace(status=status, score=None),
+            course="CS 608",
+        )
+
+    entries = [
+        entry(-1),                  # Overdue: exclude.
+        entry(0),                   # Today: include.
+        entry(10, "in_progress"),   # Last day: include.
+        entry(11),                  # Beyond window: exclude.
+        entry(1, "submitted"),       # Closed: exclude.
+        entry(2, "graded"),          # Closed: exclude.
+    ]
+
+    tile = assignments.stats(entries, day)[0]
+    assert tile["label"] == "Due in next 10 days"
+    assert tile["value"] == "2"
+    assert tile["note"] == "Next: Item 0 on Oct 1"
+
+    empty = assignments.stats(
+        [entry(-1), entry(11), entry(1, "submitted"), entry(2, "graded")],
+        day,
+    )[0]
+    assert empty["value"] == "0"
+    assert empty["note"] == "Nothing due soon"
