@@ -124,6 +124,10 @@ def _sentence(text: str) -> str:
 
 def _check_sentence(db: Session, request: ApprovalRequest, student: Student) -> str:
     """One line for the pre-check box: the first blocking problem, else what the request keeps on track."""
+    if not isinstance((request.precheck or {}).get("ok"), bool):
+        if request.type == "plan" and not _plan_items(db, request):
+            return "Pre-check unavailable. Submitted course details are unavailable."
+        return "No pre-check result was recorded for this submission."
     checks = (request.precheck or {}).get("checks") or []
     if request.type == "form":
         empty = [name for name, value in ((request.payload or {}).get("fields") or {}).items() if not str(value).strip()]
@@ -177,7 +181,8 @@ def row(db: Session, advisor: Advisor, request: ApprovalRequest) -> dict:
 
     student = db.get(Student, request.student_id)
     user = db.get(User, student.user_id)
-    ok = bool((request.precheck or {}).get("ok", True))
+    recorded_ok = (request.precheck or {}).get("ok")
+    ok = recorded_ok if isinstance(recorded_ok, bool) else None
     can_undo = (request.status in ("approved", "changes_requested") and request.decided_by == advisor.user_id
                 and request.decided_at is not None and now() - request.decided_at <= REOPEN_WINDOW)
     return {
@@ -191,7 +196,7 @@ def row(db: Session, advisor: Advisor, request: ApprovalRequest) -> dict:
         "when": short_date(request.created_at.astimezone(local_zone()).date()),
         "status": STATUS_LABELS.get(request.status, request.status.replace("_", " ").capitalize()),
         "ok": ok,
-        "checkShort": "Pre-check passed" if ok else "Needs a look",
+        "checkShort": "Pre-check unavailable" if ok is None else "Pre-check passed" if ok else "Needs a look",
         "check": _check_sentence(db, request, student),
         "lines": _lines(db, request),
         "comment": request.comment,
