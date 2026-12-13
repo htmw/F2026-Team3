@@ -25,7 +25,6 @@ export default function CreateUserPanel({ programs = [], advisors = [], onCreate
     setHint('')
   }
   const student = form.role === 'student'
-  const valid = form.name.trim() && EMAIL_RE.test(form.email.trim())
 
   const submit = async (event) => {
     event.preventDefault()
@@ -107,7 +106,7 @@ export default function CreateUserPanel({ programs = [], advisors = [], onCreate
         )}
         <span role="status" className="min-h-[18px] text-[13px] font-semibold text-warn">{hint}</span>
         <div className="flex flex-wrap gap-2">
-          <Button type="submit" disabled={busy || !valid}>{busy ? 'Creating…' : 'Create user'}</Button>
+          <Button type="submit" disabled={busy}>{busy ? 'Creating…' : 'Create user'}</Button>
           <Button variant="secondary" onClick={onCancel}>Cancel</Button>
         </div>
       </form>
