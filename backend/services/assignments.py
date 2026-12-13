@@ -142,7 +142,7 @@ def _unique(values) -> list:
 
 
 def stats(entries: list[Entry], day: date) -> list[dict]:
-    upcoming = [e for e in entries if not e.closed and e.due <= day + timedelta(days=NEXT_DAYS)]
+    upcoming = [e for e in entries if not e.closed and day <= e.due <= day + timedelta(days=NEXT_DAYS)]
     soonest = min(upcoming, key=lambda e: e.assignment.due_at, default=None)
     doing = [e for e in entries if e.submission.status == "in_progress"]
     waiting = [e for e in entries if e.submission.status == "submitted"]

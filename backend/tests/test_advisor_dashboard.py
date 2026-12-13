@@ -93,3 +93,25 @@ def test_approve_form_and_restore(client, as_user):
     assert daniel_form() == ("graded", "Approved")
     assert client.post(f"{APPROVALS}/{DANIEL_FORM}/reopen").status_code == 200
     assert daniel_form() == ("submitted", None)
+
+
+def test_dashboard_missing_precheck_requires_review(client, as_user):
+    as_user("advisor")
+    with SessionLocal() as db:
+        request = db.get(ApprovalRequest, PRIYA_PLAN)
+        original = request.precheck
+        request.precheck = None
+        db.commit()
+    try:
+        response = client.get(DASHBOARD)
+        assert response.status_code == 200
+        row = next(
+            item for item in response.json()["queue"]
+            if item["id"] == PRIYA_PLAN
+        )
+        assert row["ok"] is False
+        assert row["check"] == "pre-check unavailable; review this request"
+    finally:
+        with SessionLocal() as db:
+            db.get(ApprovalRequest, PRIYA_PLAN).precheck = original
+            db.commit()

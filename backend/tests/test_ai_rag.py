@@ -103,6 +103,13 @@ def test_sources_block_escapes_passages():
 
 
 def test_policy_question_heuristic():
+    assert not retrieval.is_policy_question("How many credits have I completed?")
+    assert not retrieval.is_policy_question('“How many credits have I completed?”')
+    assert not retrieval.is_policy_question("How many credits have I earned?")
+    assert retrieval.is_policy_question("How many credits can I transfer?")
+    assert retrieval.is_policy_question(
+        "How many credits have I completed, and what is the transfer policy?"
+    )
     assert retrieval.is_policy_question(GPA_QUESTION)
     assert retrieval.is_policy_question("What's the withdrawal deadline?")
     assert not retrieval.is_policy_question("What are my grades in CS 608?")

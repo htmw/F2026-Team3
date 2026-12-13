@@ -139,3 +139,28 @@ def test_other_advisor_sees_only_their_queue(client):
     data = client.get(APPROVALS).json()
     assert {r["id"] for r in data["rows"]} == {1704, 1705}
     assert_envelope(client.post(f"{APPROVALS}/{AMARA_PLAN}/approve"), 404, "NOT_FOUND")
+
+
+@pytest.mark.parametrize("missing", [None, {}, {"checks": []}])
+def test_missing_precheck_is_not_displayed_as_passed(db, missing):
+    from models import Advisor
+    from services import approvals
+
+    request = db.get(ApprovalRequest, PRIYA_PLAN)
+    advisor = db.get(Advisor, request.advisor_id)
+    original_precheck = request.precheck
+    original_payload = request.payload
+    try:
+        request.precheck = missing
+        request.payload = {}
+        result = approvals.row(db, advisor, request)
+        assert result["ok"] is None
+        assert result["checkShort"] == "Pre-check unavailable"
+        assert result["check"] == (
+            "Pre-check unavailable. Submitted course details are unavailable."
+        )
+        assert result["lines"] == []
+    finally:
+        request.precheck = original_precheck
+        request.payload = original_payload
+        db.rollback()

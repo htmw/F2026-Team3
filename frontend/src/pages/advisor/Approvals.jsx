@@ -125,7 +125,7 @@ export default function AdvisorApprovals() {
 }
 
 function CheckPill({ ok, status }) {
-  return <Pill tone={ok ? 'teal' : 'amber'}>{status !== 'Pending' ? 'Submission checks' : ok ? 'Pre-check passed' : 'Needs a look'}</Pill>
+  return <Pill tone={ok ? 'teal' : 'amber'}>{ok == null ? 'Pre-check unavailable' : status !== 'Pending' ? 'Submission checks' : ok ? 'Pre-check passed' : 'Needs a look'}</Pill>
 }
 
 function RequestCard({ row, prechecks, selected, onSelect }) {

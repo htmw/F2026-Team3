@@ -23,16 +23,28 @@ const SENDABLE = ['Needs approval', 'Recommended']
 const WHAT_IF = 'What if I change my plan?'
 
 
-function CourseRow({ code, name, meta, status, action }) {
+function CourseRow({ code, name, meta, status, action, compact = false }) {
+  const statusPill = <Pill tone={COURSE_STATUS_TONE[status] ?? 'gray'}>{status}</Pill>
   return (
-    <div className="flex items-center gap-3 border-t border-canvas py-2.5">
-      <Chip tone="gray">{code}</Chip>
-      <div className="flex min-w-0 flex-1 flex-col gap-[2px]">
-        <span className="text-sm font-semibold">{name}</span>
-        {meta && <span className="text-xs text-muted">{meta}</span>}
+    <div className={`flex gap-3 border-t border-canvas py-2.5 ${compact ? 'flex-col' : 'items-center'}`}>
+      <div className="flex min-w-0 flex-1 items-start gap-3">
+        <div className="shrink-0"><Chip tone="gray">{code}</Chip></div>
+        <div className="flex min-w-0 flex-1 flex-col gap-[2px]">
+          <span className="break-words text-sm font-semibold">{name}</span>
+          {meta && <span className="break-words text-xs text-muted">{meta}</span>}
+        </div>
       </div>
-      <Pill tone={COURSE_STATUS_TONE[status] ?? 'gray'}>{status}</Pill>
-      {action}
+      {compact ? (
+        <div className="flex items-center justify-between gap-2">
+          {statusPill}
+          {action}
+        </div>
+      ) : (
+        <>
+          {statusPill}
+          {action}
+        </>
+      )}
     </div>
   )
 }
@@ -89,7 +101,7 @@ function TermCard({ term, termId, removing, sending, error, onRemove, onAdd, onS
         {term.courses.map((course) => {
           const canRemove = course.status === 'planned' && course.planStatus !== 'Pending approval'
           return (
-            <CourseRow key={course.enrollmentId} code={course.code} name={course.name} status={courseStatusLabel(course)}
+            <CourseRow compact key={course.enrollmentId} code={course.code} name={course.name} status={courseStatusLabel(course)}
               action={canRemove && (
                 <button type="button" aria-label={`Remove ${course.code} from plan`} disabled={removing === course.enrollmentId}
                   onClick={() => onRemove(course)}

@@ -32,7 +32,7 @@ class ApprovalRowOut(ApiModel):
     item: str
     when: str
     status: str
-    ok: bool
+    ok: bool | None
     check_short: str
     check: str
     lines: list[ApprovalLineOut]
